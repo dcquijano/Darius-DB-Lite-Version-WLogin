@@ -850,9 +850,31 @@ code, pre, textarea.code-area { font-family: var(--font-mono); }
   font-family: var(--font-mono);
   font-size: 11.5px;
   white-space: pre-wrap;
+  user-select: text;
+}
+.svc-err-msg {
   max-height: 95px;
   overflow-y: auto;
-  user-select: text;
+}
+.svc-err-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(239, 68, 68, 0.2);
+  font-family: var(--font-sans, inherit);
+}
+.prereq-callout {
+  background: var(--amber-soft, rgba(245, 158, 11, 0.1));
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+}
+.prereq-callout .svc-err-actions {
+  border-top-color: rgba(245, 158, 11, 0.22);
 }
 
 .svc-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

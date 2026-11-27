@@ -374,6 +374,9 @@ func (m *Manager) Start(id string) error {
 			m.set(id, func(s *service) { s.state, s.message, s.pid, s.cmd, s.stopReq = StateStopped, "", 0, nil, false })
 			return nil
 		}
+		if id == "mysql" && isWindowsDLLNotFoundErr(err) {
+			err = formatMySQLMissingVCRedistError(err.Error())
+		}
 		return fail(err)
 	}
 	if m.isStopRequested(id) {
@@ -813,9 +816,23 @@ func (m *Manager) Uninstall(id, name string) error {
 	return nil
 }
 
-// OnInstalled is called after a download finishes.
+// OnInstalled is called after a download or prerequisite install finishes.
 func (m *Manager) OnInstalled(id, name string) {
 	InvalidateSystemDetectCache()
+	if id == "vcredist" || id == "localdb" {
+		target := "mysql"
+		if id == "localdb" {
+			target = "mssql"
+		}
+		m.set(target, func(s *service) {
+			if s.state == StateError {
+				s.state, s.message = StateStopped, ""
+			}
+		})
+		m.ensureActiveVersions()
+		m.changed()
+		return
+	}
 	_ = m.st.Update(func(st *Settings) {
 		es := st.Engines[id]
 		if es == nil || len(es.HiddenVersions) == 0 {

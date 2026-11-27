@@ -283,9 +283,14 @@ func findSystemSqlcmd() string {
 	sysSqlcmdMu.Unlock()
 
 	found := ""
+	mssqlBinRoot := strings.ToLower(filepath.Clean(filepath.Join(ResolveRoot(), "bin", "mssql"))) + string(filepath.Separator)
 	if p, err := exec.LookPath("sqlcmd.exe"); err == nil {
-		found = p
-	} else {
+		cleanP := strings.ToLower(filepath.Clean(p))
+		if !strings.HasPrefix(cleanP, mssqlBinRoot) {
+			found = p
+		}
+	}
+	if found == "" {
 		for _, ver := range []string{"180", "170", "160", "150"} {
 			for _, base := range []string{
 				filepath.Join(`C:\Program Files\Microsoft SQL Server\Client SDK\ODBC`, ver, `Tools\Binn\SQLCMD.EXE`),

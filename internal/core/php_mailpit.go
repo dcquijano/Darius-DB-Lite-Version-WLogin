@@ -565,7 +565,7 @@ func (m *mailpitEngine) Start(p *Paths, inst Installation, s EngineSettings) (*S
 		cmd := exec.Command(mpExe,
 			"--listen", fmt.Sprintf("127.0.0.1:%d", s.Port),
 			"--smtp", "127.0.0.1:1025",
-			"--db-file", dbFile,
+			"--database", dbFile,
 		)
 		cmd.Dir = inst.Dir
 		return &StartSpec{Cmd: cmd}, nil

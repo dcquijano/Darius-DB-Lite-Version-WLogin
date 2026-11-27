@@ -131,7 +131,20 @@ func ListInstallations(p *Paths, engineID string) []Installation {
 	// For MS SQL Server, also detect Windows-installed SQL Server LocalDB / sqlcmd tools
 	if engineID == "mssql" {
 		if sysInst, ok := detectSystemMSSQL(); ok && !isVersionHidden(p, engineID, sysInst.Name) {
-			out = append(out, sysInst)
+			mssqlBinBase := strings.ToLower(filepath.Clean(p.EngineBin("mssql")))
+			sysDirClean := strings.ToLower(filepath.Clean(sysInst.Dir))
+			dup := strings.HasPrefix(sysDirClean, mssqlBinBase+string(filepath.Separator)) || sysDirClean == mssqlBinBase
+			if !dup {
+				for _, existing := range out {
+					if strings.EqualFold(filepath.Clean(existing.Dir), filepath.Clean(sysInst.Dir)) {
+						dup = true
+						break
+					}
+				}
+			}
+			if !dup {
+				out = append(out, sysInst)
+			}
 		}
 	}
 	// For Apache Web Server, also include the built-in zero-download portable server

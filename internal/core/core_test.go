@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 func TestVersionHelpers(t *testing.T) {
@@ -1829,6 +1830,88 @@ func TestAuthCredentialsDefaultHashAndSettingsRoundTrip(t *testing.T) {
 		t.Fatal("expected old default credentials to be rejected after custom password set")
 	}
 }
+
+func TestMailpitStartUsesDatabaseFlag(t *testing.T) {
+	p := NewPaths(t.TempDir())
+	_ = p.Ensure()
+	instDir := filepath.Join(p.EngineBin("mailpit"), "mailpit-1.34.0")
+	_ = os.MkdirAll(instDir, 0o755)
+	if err := os.WriteFile(filepath.Join(instDir, "mailpit.exe"), []byte("MZ"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	eng := &mailpitEngine{}
+	spec, err := eng.Start(p, Installation{Engine: "mailpit", Name: "mailpit-1.34.0", Version: "1.34.0", Dir: instDir}, EngineSettings{Port: 8025})
+	if err != nil {
+		t.Fatalf("mailpit Start failed: %v", err)
+	}
+	joined := strings.Join(spec.Cmd.Args, " ")
+	if !strings.Contains(joined, "--database") {
+		t.Fatalf("expected --database flag in mailpit args, got %v", spec.Cmd.Args)
+	}
+	if strings.Contains(joined, "--db-file") {
+		t.Fatalf("unexpected deprecated --db-file flag in mailpit args: %v", spec.Cmd.Args)
+	}
+}
+
+func TestHasVCRedistX64AndValidateInstallerBinary(t *testing.T) {
+	mysqlDir := t.TempDir()
+	binDir := filepath.Join(mysqlDir, "bin")
+	_ = os.MkdirAll(binDir, 0o755)
+	// Without all 4 DLLs in binDir (and only if System32 also lacks them, skip negative assertion if host has VC++ installed)
+	for _, dll := range vcRedistRequiredDLLs {
+		if err := os.WriteFile(filepath.Join(binDir, dll), []byte("MZ"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !HasVCRedistX64(mysqlDir) {
+		t.Fatal("expected HasVCRedistX64 to return true when required DLLs exist in mysql bin dir")
+	}
+
+	tmp := t.TempDir()
+	exePath := filepath.Join(tmp, "ok.exe")
+	msiPath := filepath.Join(tmp, "ok.msi")
+	badPath := filepath.Join(tmp, "bad.html")
+	_ = os.WriteFile(exePath, []byte("MZ\x90\x00"), 0o644)
+	_ = os.WriteFile(msiPath, []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1}, 0o644)
+	_ = os.WriteFile(badPath, []byte("<html>"), 0o644)
+
+	if err := validateInstallerBinary(exePath, "MZ"); err != nil {
+		t.Fatalf("expected valid MZ exe: %v", err)
+	}
+	if err := validateInstallerBinary(msiPath, "MSI"); err != nil {
+		t.Fatalf("expected valid MSI header: %v", err)
+	}
+	if err := validateInstallerBinary(badPath, "MZ"); err == nil {
+		t.Fatal("expected HTML file to fail MZ check")
+	}
+	if err := validateInstallerBinary(badPath, "MSI"); err == nil {
+		t.Fatal("expected HTML file to fail MSI check")
+	}
+	if got := unsafe.Sizeof(shellExecuteInfoW{}); got != 112 {
+		t.Fatalf("expected shellExecuteInfoW size 112 on x64, got %d", got)
+	}
+}
+
+func TestMSSQLListInstallationsDeduplicatesManagedBin(t *testing.T) {
+	p := NewPaths(t.TempDir())
+	_ = p.Ensure()
+	managedDir := filepath.Join(p.EngineBin("mssql"), "mssql-17.0.1000.7")
+	_ = os.MkdirAll(managedDir, 0o755)
+	if err := os.WriteFile(filepath.Join(managedDir, "sqlcmd.exe"), []byte("MZ"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	insts := ListInstallations(p, "mssql")
+	countAtManaged := 0
+	for _, in := range insts {
+		if strings.EqualFold(filepath.Clean(in.Dir), filepath.Clean(managedDir)) {
+			countAtManaged++
+		}
+	}
+	if countAtManaged != 1 {
+		t.Fatalf("expected 1 installation entry for %s, got %d (%+v)", managedDir, countAtManaged, insts)
+	}
+}
+
 
 
 

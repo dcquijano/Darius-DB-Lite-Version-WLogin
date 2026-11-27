@@ -118,6 +118,9 @@ func (m *mysqlFamily) Prepare(ctx context.Context, p *Paths, inst Installation, 
 	}
 
 	// MySQL
+	if !HasVCRedistX64(inst.Dir) {
+		return formatMySQLMissingVCRedistError("")
+	}
 	args := []string{"--defaults-file=" + cfg, "--initialize-insecure", "--basedir=" + inst.Dir, "--datadir=" + data, "--console"}
 	if s.Password != "" {
 		initFile := filepath.Join(p.Tmp, "mysql-init.sql")
@@ -132,6 +135,9 @@ func (m *mysqlFamily) Prepare(ctx context.Context, p *Paths, inst Installation, 
 }
 
 func (m *mysqlFamily) Start(p *Paths, inst Installation, s EngineSettings) (*StartSpec, error) {
+	if m.id == "mysql" && !HasVCRedistX64(inst.Dir) {
+		return nil, formatMySQLMissingVCRedistError("")
+	}
 	cmd := exec.Command(m.serverExe(inst),
 		"--defaults-file="+m.ConfigFile(p, inst), // must be first
 		"--basedir="+inst.Dir,

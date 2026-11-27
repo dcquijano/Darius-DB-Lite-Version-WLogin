@@ -18,6 +18,7 @@
     settings: null,
     statuses: [],
     catalog: {},
+    prereqs: null,
     cloudProfiles: [],
     schedules: [],
     winTask: { registered: false, detail: "" },
@@ -2564,7 +2565,7 @@
           <div class="svc-row-right">
             ${rightActions}
           </div>
-          ${s.message ? `<div class="svc-err" style="grid-column:1 / -1;margin-top:4px">${esc(s.message)}</div>` : ""}
+          ${renderServiceErrorBox(s, mariaSvc)}
         </div>`;
       })
       .join("");
@@ -2623,7 +2624,7 @@
 
   function renderActiveDownloads() {
     const active = Object.values(state.downloads).filter(
-      (d) => d.phase === "downloading" || d.phase === "extracting"
+      (d) => d.phase === "downloading" || d.phase === "extracting" || d.phase === "installing"
     );
     const dlBadge = $("dlBadge");
     dlBadge.textContent = active.length;
@@ -2633,18 +2634,24 @@
     strip.hidden = active.length === 0;
     strip.innerHTML = active
       .map((d) => {
-        const pct = d.total > 0 ? Math.min(100, Math.round((d.received / d.total) * 100)) : 0;
+        const pct = d.total > 0 ? Math.min(100, Math.round((d.received / d.total) * 100)) : d.phase === "installing" ? 100 : 0;
         const detail =
           d.phase === "downloading"
             ? d.total > 0
               ? `Downloading ${formatBytes(d.received)} / ${formatBytes(d.total)} (${pct}%)`
               : `Downloading ${formatBytes(d.received)}...`
-            : `Extracting ${pct}%`;
+            : d.phase === "installing"
+              ? "Installing (accept Windows UAC prompt if shown)..."
+              : `Extracting ${pct}%`;
+        const cancelBtn =
+          d.phase === "installing"
+            ? ""
+            : `<button class="btn xs danger-ghost" data-cancel-dl="${esc(d.engine)}|${esc(d.version)}">Cancel</button>`;
         return `
         <div class="progress-card">
           <div class="progress-top">
             <span><strong>${esc(d.engine)} ${esc(d.version)}</strong> — ${detail}</span>
-            <button class="btn xs danger-ghost" data-cancel-dl="${esc(d.engine)}|${esc(d.version)}">Cancel</button>
+            ${cancelBtn}
           </div>
           <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
         </div>`;
@@ -4114,6 +4121,78 @@
     });
   }
 
+  const PREREQ_META = {
+    vcredist: {
+      label: "Auto-Install VC++ Runtime (x64)",
+      dlLabel: "Direct Download (vc_redist.x64.exe) ↗",
+      docsLabel: "Microsoft Docs ↗",
+      url: "https://aka.ms/vs/17/release/vc_redist.x64.exe",
+      docsUrl: "https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist",
+      toastMsg: "Downloading Visual C++ 2015–2022 Redistributable (x64)...",
+    },
+    localdb: {
+      label: "Auto-Install SQL Server LocalDB",
+      dlLabel: "Direct Download (SqlLocalDB.msi) ↗",
+      docsLabel: "SQL Server Downloads ↗",
+      url: "https://download.microsoft.com/download/3/8/d/38de7036-2433-4207-8eae-06e247e17b25/SqlLocalDB.msi",
+      docsUrl: "https://www.microsoft.com/en-us/sql-server/sql-server-downloads",
+      toastMsg: "Downloading SQL Server 2022 Express LocalDB...",
+    },
+  };
+
+  function openExternalUrl(url, msg = "") {
+    if (!url) return;
+    if (rt()?.BrowserOpenURL) rt().BrowserOpenURL(url);
+    else window.open(url, "_blank");
+    if (msg) toast(msg, "info");
+  }
+
+  function isPrereqBusy(kind) {
+    return Object.values(state.downloads).some(
+      (d) => d.engine === kind && (d.phase === "downloading" || d.phase === "extracting" || d.phase === "installing")
+    );
+  }
+
+  function renderPrereqButtonsHtml(kind, extraHtml = "") {
+    const meta = PREREQ_META[kind];
+    if (!meta) return "";
+    const busy = isPrereqBusy(kind);
+    const dlUrl = (kind === "vcredist" ? state.prereqs?.vcRedistUrl : state.prereqs?.sqlLocalDbUrl) || meta.url;
+    const docsUrl = (kind === "vcredist" ? state.prereqs?.vcRedistDocsUrl : state.prereqs?.sqlLocalDbDocsUrl) || meta.docsUrl;
+    return `
+      <div class="svc-err-actions">
+        <button type="button" class="btn xs primary" data-act="install-prereq" data-prereq="${esc(kind)}" ${busy ? "disabled" : ""}>
+          ${busy ? "Installing…" : `⚡ ${esc(meta.label)}`}
+        </button>
+        <button type="button" class="btn xs ghost" data-act="open-url" data-url="${esc(dlUrl)}" title="Download installer in your browser">${esc(meta.dlLabel)}</button>
+        <button type="button" class="btn xs ghost" data-act="open-url" data-url="${esc(docsUrl)}" title="Open official Microsoft page">${esc(meta.docsLabel)}</button>
+        ${extraHtml}
+      </div>`;
+  }
+
+  function renderServiceErrorBox(s, mariaSvc) {
+    if (!s.message) return "";
+    const low = String(s.message).toLowerCase();
+    let actionsHtml = "";
+    if (
+      s.engine === "mysql" &&
+      (low.includes("0xc0000135") || low.includes("-1073741515") || low.includes("vcruntime140") || low.includes("msvcp140") || low.includes("visual c++"))
+    ) {
+      const portConflict = mariaSvc && mariaSvc.state === "running" && mariaSvc.port === s.port && s.port === 3306;
+      const extra = portConflict
+        ? `<button type="button" class="btn xs accent" data-act="set-mysql-port" data-port="3307" title="Move MySQL to port 3307 so it can run alongside MariaDB on 3306">Switch MySQL to :3307</button>`
+        : "";
+      actionsHtml = renderPrereqButtonsHtml("vcredist", extra);
+    } else if (s.engine === "mssql" && (low.includes("sqllocaldb") || low.includes("not found"))) {
+      actionsHtml = renderPrereqButtonsHtml("localdb");
+    }
+    return `
+      <div class="svc-err" style="grid-column:1 / -1;margin-top:4px">
+        <div class="svc-err-msg">${esc(s.message)}</div>
+        ${actionsHtml}
+      </div>`;
+  }
+
   const OFFICIAL_DOWNLOAD_PAGES = {
     apache: "https://www.apachelounge.com/download/",
     php: "https://windows.php.net/download/",
@@ -4145,10 +4224,24 @@
     const newestEntry = entries[0] || null;
 
     const instList = $("installedList");
+    let prereqBannerHtml = "";
+    if (state.verEngine === "mysql" && state.prereqs && !state.prereqs.vcRedistX64) {
+      prereqBannerHtml = `
+        <div class="prereq-callout">
+          <strong>Missing Windows Runtime:</strong> MySQL requires the <strong>Visual C++ 2015–2022 Redistributable (x64)</strong> (without it, <code>mysqld.exe</code> exits with <code>0xc0000135</code>).
+          ${renderPrereqButtonsHtml("vcredist")}
+        </div>`;
+    } else if (state.verEngine === "mssql" && state.prereqs && !state.prereqs.sqlLocalDb) {
+      prereqBannerHtml = `
+        <div class="prereq-callout">
+          <strong>SQL Server Engine Note:</strong> The portable download provides the <code>sqlcmd.exe</code> CLI client. Running a local MS SQL Server instance requires <strong>SQL Server Express LocalDB</strong> (or connect to a remote/TCP SQL Server).
+          ${renderPrereqButtonsHtml("localdb")}
+        </div>`;
+    }
     if (!insts.length) {
-      instList.innerHTML = `<div class="empty-note">No ${s ? esc(s.name) : ""} versions installed yet. Pick one below, check newest versions, or import a local .zip.</div>`;
+      instList.innerHTML = `${prereqBannerHtml}<div class="empty-note">No ${s ? esc(s.name) : ""} versions installed yet. Pick one below, check newest versions, or import a local .zip.</div>`;
     } else {
-      instList.innerHTML = insts
+      instList.innerHTML = prereqBannerHtml + insts
         .map((inst) => {
           const isActive = s && inst.name === s.active;
           const newestDl = newestEntry ? state.downloads[`${state.verEngine}@${newestEntry.version}`] : null;
@@ -5175,6 +5268,37 @@
     $("btnCancelRepair").onclick = closeRepair;
     $("btnRunRepair").onclick = runRepairAction;
 
+  async function handlePrereqAction(btn) {
+    const act = btn?.dataset?.act;
+    if (act === "install-prereq") {
+      const kind = btn.dataset.prereq;
+      const meta = PREREQ_META[kind];
+      if (!meta) return false;
+      try {
+        await api().InstallPrerequisite(kind);
+        state.downloads[`${kind}@${kind === "vcredist" ? "VC++ 2015-2022 x64" : "SQL Server 2022 LocalDB"}`] = {
+          engine: kind,
+          version: kind === "vcredist" ? "VC++ 2015-2022 x64" : "SQL Server 2022 LocalDB",
+          phase: "downloading",
+          received: 0,
+          total: 0,
+        };
+        renderActiveDownloads();
+        if (state.tab === "dashboard") renderDashboard();
+        if (state.tab === "versions") renderVersions();
+        toast(meta.toastMsg, "info");
+      } catch (err) {
+        toast(errMsg(err), "err");
+      }
+      return true;
+    }
+    if (act === "open-url") {
+      openExternalUrl(btn.dataset.url, "Opened Microsoft download link in your browser");
+      return true;
+    }
+    return false;
+  }
+
     $("serviceGrid").addEventListener("click", async (e) => {
       const presetBtn = e.target.closest("[data-preset-auto]");
       if (presetBtn) {
@@ -5216,11 +5340,22 @@
 
       const btn = e.target.closest("[data-act]");
       if (!btn) return;
+      if (await handlePrereqAction(btn)) return;
       const eng = btn.dataset.engine;
       const act = btn.dataset.act;
       state.recentStartClick = state.recentStartClick || {};
       try {
-        if (act === "toggleautorun") {
+        if (act === "set-mysql-port") {
+          const newPort = parseInt(btn.dataset.port || "3307", 10) || 3307;
+          const next = structuredClone(state.settings || (await api().Settings()));
+          if (next.engines?.mysql) next.engines.mysql.port = newPort;
+          await api().SaveSettings(next);
+          state.settings = await api().Settings();
+          state.statuses = (await api().Status()) || [];
+          renderDashboard();
+          if (state.tab === "settings") renderSettings();
+          toast(`MySQL port updated to ${newPort}`, "ok");
+        } else if (act === "toggleautorun") {
           const nextOn = !state.settings?.autoStartServices;
           state.settings = await api().SetAutoRunConfig(nextOn, {});
           renderDashboard();
@@ -6287,6 +6422,11 @@ try {
     };
 
     $("installedList").addEventListener("click", async (e) => {
+      const prereqBtn = e.target.closest("[data-act='install-prereq'], [data-act='open-url']");
+      if (prereqBtn) {
+        await handlePrereqAction(prereqBtn);
+        return;
+      }
       const dlBtn = e.target.closest("[data-dl-ver]");
       if (dlBtn) {
         const targetEng = dlBtn.dataset.dlEng || state.verEngine;
@@ -6802,15 +6942,31 @@ try {
       const k = `${p.engine}@${p.version}`;
       if (p.phase === "done") {
         delete state.downloads[k];
+        if (p.engine === "vcredist" || p.engine === "localdb") {
+          api().CheckPrerequisites().then((pr) => {
+            state.prereqs = pr;
+            if (state.tab === "dashboard") renderDashboard();
+            if (state.tab === "versions") renderVersions();
+          }).catch(() => {});
+        }
         if (state.auth?.authenticated) toast(p.message || `${p.engine}-${p.version} installed`, "ok");
       } else if (p.phase === "error") {
         delete state.downloads[k];
-        if (state.auth?.authenticated) toast(`${p.engine} ${p.version}: ${p.message}`, "err");
+        if (state.auth?.authenticated) {
+          toast(`${p.engine} ${p.version}: ${p.message}`, "err");
+          if (p.engine === "vcredist" || p.engine === "localdb") renderDashboard();
+        }
       } else if (p.phase === "cancelled") {
         delete state.downloads[k];
-        if (state.auth?.authenticated) toast(`Cancelled ${p.engine} ${p.version}`, "info");
+        if (state.auth?.authenticated) {
+          toast(`Cancelled ${p.engine} ${p.version}`, "info");
+          if (p.engine === "vcredist" || p.engine === "localdb") renderDashboard();
+        }
       } else {
         state.downloads[k] = p;
+        if (state.auth?.authenticated && state.tab === "dashboard" && (p.engine === "vcredist" || p.engine === "localdb")) {
+          renderDashboard();
+        }
       }
       if (state.auth?.authenticated) {
         renderActiveDownloads();
@@ -6855,16 +7011,20 @@ try {
       // in the background right after Dashboard paints so first render isn't blocked by schtasks.exe.
       Promise.all([
         api().Catalog().catch(() => ({})),
+        api().CheckPrerequisites().catch(() => null),
         api().CloudProfiles().catch(() => []),
         api().Schedules().catch(() => []),
         api().WindowsTaskStatus().catch(() => ({ registered: false, detail: "" })),
-      ]).then(([catalog, cloudProfiles, schedules, winTask]) => {
+      ]).then(([catalog, prereqs, cloudProfiles, schedules, winTask]) => {
         state.catalog = catalog || {};
+        state.prereqs = prereqs || null;
         state.cloudProfiles = cloudProfiles || [];
         state.schedules = schedules || [];
         state.winTask = winTask || { registered: false, detail: "" };
         updateCloudBadge();
-        if (state.tab === "cloud") {
+        if (state.tab === "dashboard") {
+          renderDashboard();
+        } else if (state.tab === "cloud") {
           renderCloudView();
         } else if (state.tab === "versions") {
           renderVerEngineTabs();

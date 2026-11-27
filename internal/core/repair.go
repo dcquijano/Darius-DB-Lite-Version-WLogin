@@ -518,6 +518,9 @@ func (m *Manager) repairSingleEngine(id string, opts RepairOptions, usedPorts ma
 				}
 			}
 			if ok {
+				if id == "mysql" && !HasVCRedistX64(inst.Dir) {
+					add(cat, "Visual C++ 2015–2022 Redistributable (x64) is missing (causes 0xc0000135) — click 'Auto-Install VC++ Runtime' on Dashboard or install "+VCRedistX64URL, "warn")
+				}
 				dataDir := eng.DataDir(m.p, inst)
 				if id == "mysql" {
 					redoFiles, _ := filepath.Glob(filepath.Join(dataDir, "#innodb_redo", "#ib_redo*"))
@@ -592,6 +595,9 @@ func (m *Manager) repairSingleEngine(id string, opts RepairOptions, usedPorts ma
 					}
 				}
 			}
+		}
+		if findSqlLocalDB() == "" {
+			add(cat, "SqlLocalDB.exe is not installed — click 'Auto-Install SQL Server LocalDB' on Dashboard or install "+SqlLocalDB2022URL, "warn")
 		}
 		if findSqlcmd() == "" {
 			add(cat, "sqlcmd.exe not found yet — download Portable sqlcmd in Versions tab for MS SQL queries/sync", "warn")

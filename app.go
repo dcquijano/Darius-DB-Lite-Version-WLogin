@@ -480,6 +480,17 @@ func (a *App) InstallFromZip(engine string) (string, error) {
 func (a *App) CancelInstall(engine, version string) { a.dl.Cancel(engine, version) }
 func (a *App) ActiveDownloads() []string            { return a.dl.Active() }
 
+func (a *App) CheckPrerequisites() core.PrereqStatus {
+	return core.CheckPrerequisites(a.paths, a.settings.Engine("mysql").Version)
+}
+
+func (a *App) InstallPrerequisite(kind string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
+	return a.dl.InstallPrerequisite(kind)
+}
+
 // ---------------------------------------------------------------- Config & Logs
 
 func (a *App) configPathFor(engine string) (string, error) {
