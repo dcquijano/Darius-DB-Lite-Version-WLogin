@@ -62,11 +62,12 @@ type App struct {
 	sched    *core.Scheduler
 	tr       *tray.Tray
 
-	mu          sync.Mutex
-	quitting    bool
-	forceShow   bool
-	justUpdated bool
-	skipAdopt   bool
+	mu            sync.Mutex
+	quitting      bool
+	forceShow     bool
+	justUpdated   bool
+	skipAdopt     bool
+	authenticated bool
 
 	syncMu     sync.Mutex
 	syncCancel context.CancelFunc
@@ -685,9 +686,110 @@ func fallback(s, def string) string {
 	return s
 }
 
+// ---------------------------------------------------------------- Auth & Credentials
+
+func (a *App) authStatusLocked() core.AuthStatus {
+	cur := a.settings.Get()
+	return core.AuthStatus{
+		Authenticated: a.authenticated,
+		Username:      core.EffectiveAuthUsername(cur.Auth),
+		IsDefault:     core.IsDefaultAuthCredentials(cur.Auth),
+	}
+}
+
+func (a *App) GetAuthStatus() core.AuthStatus {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.authStatusLocked()
+}
+
+func (a *App) Login(username, password string) (core.AuthStatus, error) {
+	u := strings.TrimSpace(username)
+	if u == "" || password == "" {
+		return core.AuthStatus{}, errors.New("username and password are required")
+	}
+	cur := a.settings.Get()
+	if !core.VerifyCredentials(cur.Auth, u, password) {
+		return core.AuthStatus{}, errors.New("invalid username or password")
+	}
+	a.mu.Lock()
+	a.authenticated = true
+	st := a.authStatusLocked()
+	a.mu.Unlock()
+	return st, nil
+}
+
+func (a *App) Logout() core.AuthStatus {
+	a.mu.Lock()
+	a.authenticated = false
+	st := a.authStatusLocked()
+	a.mu.Unlock()
+	return st
+}
+
+func (a *App) UpdateCredentials(currentPassword, newUsername, newPassword string) (core.AuthStatus, error) {
+	a.mu.Lock()
+	authed := a.authenticated
+	a.mu.Unlock()
+	if !authed {
+		return core.AuthStatus{}, errors.New("please sign in first")
+	}
+	cur := a.settings.Get()
+	curUser := core.EffectiveAuthUsername(cur.Auth)
+	if !core.VerifyCredentials(cur.Auth, curUser, currentPassword) {
+		return core.AuthStatus{}, errors.New("current password is incorrect")
+	}
+	newUser := strings.TrimSpace(newUsername)
+	if newUser == "" {
+		return core.AuthStatus{}, errors.New("username cannot be empty")
+	}
+	if len(newUser) > 64 {
+		return core.AuthStatus{}, errors.New("username must be 64 characters or fewer")
+	}
+	if newPassword == "" && strings.EqualFold(newUser, curUser) {
+		return core.AuthStatus{}, errors.New("enter a new username or new password")
+	}
+	var hash string
+	if newPassword != "" {
+		if len(newPassword) < 4 {
+			return core.AuthStatus{}, errors.New("new password must be at least 4 characters")
+		}
+		var err error
+		hash, err = core.HashAuthPassword(newPassword)
+		if err != nil {
+			return core.AuthStatus{}, err
+		}
+	} else if cur.Auth != nil && strings.TrimSpace(cur.Auth.PasswordHash) != "" {
+		hash = cur.Auth.PasswordHash
+	} else {
+		var err error
+		hash, err = core.HashAuthPassword(core.DefaultAuthPassword)
+		if err != nil {
+			return core.AuthStatus{}, err
+		}
+	}
+	if err := a.settings.Update(func(s *core.Settings) {
+		s.Auth = &core.AuthSettings{
+			Username:     newUser,
+			PasswordHash: hash,
+		}
+	}); err != nil {
+		return core.AuthStatus{}, err
+	}
+	a.mu.Lock()
+	st := a.authStatusLocked()
+	a.mu.Unlock()
+	return st, nil
+}
+
 // ---------------------------------------------------------------- Settings
 
-func (a *App) GetSettings() core.Settings { return a.settings.Get() }
+func (a *App) GetSettings() core.Settings {
+	s := a.settings.Get()
+	// Never expose password hashes to the frontend WebView.
+	s.Auth = nil
+	return s
+}
 
 func (a *App) SaveSettings(s core.Settings) error {
 	for id, es := range s.Engines {
@@ -696,12 +798,13 @@ func (a *App) SaveSettings(s core.Settings) error {
 		}
 	}
 	prev := a.settings.Get()
-	// Preserve active version selections and saved cloud connections in case the UI didn't touch them
+	// Preserve active version selections, auth credentials, and saved cloud/schedule entries
 	for id, es := range s.Engines {
 		if es.Version == "" && prev.Engines[id] != nil {
 			es.Version = prev.Engines[id].Version
 		}
 	}
+	s.Auth = prev.Auth
 	if s.CloudConnections == nil {
 		s.CloudConnections = prev.CloudConnections
 	}

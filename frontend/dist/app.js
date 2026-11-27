@@ -11,6 +11,9 @@
   const state = {
     tab: "dashboard",
     dashDirty: false,
+    auth: { authenticated: false, username: "dariusdb", isDefault: true },
+    dashboardLoaded: false,
+    eventsWired: false,
     info: null,
     settings: null,
     statuses: [],
@@ -4486,6 +4489,11 @@
     $("setTheme").value = s.theme || "system";
     if ($("setDensity")) $("setDensity").value = s.density === "compact" ? "compact" : "comfortable";
     $("setCatalogUrl").value = s.catalogUrl || "";
+    if ($("setAuthNewUser")) $("setAuthNewUser").value = state.auth?.username || "dariusdb";
+    if ($("setAuthCurrentPass")) $("setAuthCurrentPass").value = "";
+    if ($("setAuthNewPass")) $("setAuthNewPass").value = "";
+    if ($("setAuthConfirmPass")) $("setAuthConfirmPass").value = "";
+    syncAuthUI(state.auth);
 
     if (state.info) {
       const p = state.info.paths;
@@ -4582,6 +4590,64 @@
     $("btnSideRoot").onclick = () => api().OpenFolder("root").catch((e) => toast(errMsg(e), "err"));
     $("btnSideTray").onclick = () => api().HideToTray();
     $("btnSideQuit").onclick = () => api().QuitApp();
+    if ($("btnSideLogout")) $("btnSideLogout").onclick = () => handleLogout();
+    if ($("btnDashLogout")) $("btnDashLogout").onclick = () => handleLogout();
+    if ($("btnAuthTray")) $("btnAuthTray").onclick = () => api().HideToTray();
+    if ($("btnAuthQuit")) $("btnAuthQuit").onclick = () => api().QuitApp();
+    if ($("btnUpdateAuthCreds")) $("btnUpdateAuthCreds").onclick = () => handleUpdateAuthCreds();
+    if ($("formAuthLogin")) {
+      $("formAuthLogin").onsubmit = async (e) => {
+        e.preventDefault();
+        const userEl = $("authUsername");
+        const passEl = $("authPassword");
+        const errEl = $("authError");
+        const btn = $("btnAuthSubmit");
+        const card = $("authCard");
+        const username = (userEl?.value || "").trim();
+        const password = passEl?.value || "";
+        if (errEl) {
+          errEl.hidden = true;
+          errEl.textContent = "";
+        }
+        if (!username || !password) {
+          if (errEl) {
+            errEl.textContent = "Please enter both username and password.";
+            errEl.hidden = false;
+          }
+          return;
+        }
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = "Signing in...";
+        }
+        try {
+          const authRes = await api().Login(username, password);
+          syncAuthUI(authRes);
+          if (passEl) passEl.value = "";
+          await enterDashboard();
+          toast(`Welcome back, ${authRes.username || username}!`, "ok");
+        } catch (err) {
+          if (errEl) {
+            errEl.textContent = errMsg(err) || "Invalid username or password";
+            errEl.hidden = false;
+          }
+          if (card) {
+            card.classList.remove("shake");
+            void card.offsetWidth;
+            card.classList.add("shake");
+          }
+          if (passEl) {
+            passEl.value = "";
+            passEl.focus();
+          }
+        } finally {
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = "Sign In to Dashboard";
+          }
+        }
+      };
+    }
 
     // Dashboard actions
     $("btnStartAll").onclick = async () => {
@@ -6460,6 +6526,7 @@ try {
 
     if (window.DariusShortcutsGuide?.init) {
       window.DariusShortcutsGuide.init({
+        isAuthLocked: () => !state.auth?.authenticated,
         getTab: () => state.tab,
         switchTab,
         openFolder: (kind) => api().OpenFolder(kind).catch((e) => toast(errMsg(e), "err")),
@@ -6587,91 +6654,127 @@ try {
       });
     } else {
       window.addEventListener("keydown", (e) => {
+        if (!state.auth?.authenticated) return;
         if (e.key === "Escape") closeTopModal();
       });
     }
   }
 
-  // ---- Init ----
-  async function init() {
-    wireEvents();
-    wireCloudEvents();
-    setupBrowserSplitters();
-    wireSqlColResizer();
-
-    // Paint theme/density as soon as settings arrive and unblock first Dashboard paint on core state only.
-    const infoPromise = api().Info();
-    const settingsPromise = api().GetSettings().then((settings) => {
-      state.settings = settings;
-      if (settings) {
-        applyTheme(settings.theme);
-        applyDensity(settings.density);
-      }
-      return settings;
-    });
-    const statusPromise = api().Status();
-
-    const [info, settings, statuses] = await Promise.all([
-      infoPromise,
-      settingsPromise,
-      statusPromise,
-    ]);
-
-    state.info = info;
-    state.settings = settings;
-    state.statuses = statuses || [];
-
-    $("appVersion").textContent = "Lite Version " + info.version;
-    if ($("dashSystemBadge")) {
-      $("dashSystemBadge").textContent = "Darius DB · Lite Version " + info.version;
+  // ---- Auth Gate, Logout & Credential Management ----
+  function syncAuthUI(authStatus) {
+    if (authStatus && typeof authStatus === "object") {
+      state.auth = {
+        authenticated: !!authStatus.authenticated,
+        username: authStatus.username || "dariusdb",
+        isDefault: !!authStatus.isDefault,
+      };
     }
-    if ($("guideVersionBadge")) {
-      $("guideVersionBadge").textContent = "Darius DB · Lite Version " + info.version;
+    const u = state.auth.username || "dariusdb";
+    if ($("sideAuthUser")) $("sideAuthUser").textContent = u;
+    if ($("authDefaultHint")) $("authDefaultHint").hidden = !state.auth.isDefault;
+    const badge = $("authCredsBadge");
+    if (badge) {
+      badge.textContent = state.auth.isDefault ? "Default credentials" : "Custom credentials";
+      badge.className = "pill " + (state.auth.isDefault ? "warn" : "running");
     }
-    $("rootPathLabel").textContent = info.root;
+  }
 
-    renderDashboard();
-
-    // Load secondary metadata (catalog, cloud profiles, schedules, Windows Task Scheduler status)
-    // in the background right after Dashboard paints so first render isn't blocked by schtasks.exe.
-    Promise.all([
-      api().Catalog().catch(() => ({})),
-      api().CloudProfiles().catch(() => []),
-      api().Schedules().catch(() => []),
-      api().WindowsTaskStatus().catch(() => ({ registered: false, detail: "" })),
-    ]).then(([catalog, cloudProfiles, schedules, winTask]) => {
-      state.catalog = catalog || {};
-      state.cloudProfiles = cloudProfiles || [];
-      state.schedules = schedules || [];
-      state.winTask = winTask || { registered: false, detail: "" };
-      updateCloudBadge();
-      if (state.tab === "cloud") {
-        renderCloudView();
-      } else if (state.tab === "versions") {
-        renderVerEngineTabs();
-        renderVersions();
-      }
+  function showAuthGate() {
+    stopLogPolling();
+    document.querySelectorAll(".modal-backdrop").forEach((m) => {
+      m.hidden = true;
     });
+    if ($("dbContextMenu")) $("dbContextMenu").hidden = true;
+    if ($("sqlFloatingWindows")) $("sqlFloatingWindows").hidden = true;
+    if ($("appShell")) $("appShell").hidden = true;
+    if ($("authGate")) $("authGate").hidden = false;
+    const errEl = $("authError");
+    if (errEl) {
+      errEl.hidden = true;
+      errEl.textContent = "";
+    }
+    const passEl = $("authPassword");
+    if (passEl) {
+      passEl.value = "";
+      passEl.type = "password";
+      const toggleBtn = passEl.nextElementSibling;
+      if (toggleBtn && toggleBtn.classList.contains("pass-toggle-btn")) {
+        toggleBtn.textContent = "👁️";
+        toggleBtn.title = "Show password";
+      }
+    }
+    const userEl = $("authUsername");
+    if (userEl) {
+      userEl.value = "";
+      setTimeout(() => userEl.focus(), 20);
+    }
+  }
 
-    // Non-blocking live announcement & GitHub commit check on startup (deferred so Dashboard paints immediately)
-    setTimeout(() => {
-      api().CheckSystemUpdate().then((up) => {
-        if (!up) return;
-        if ($("announceBodyText") && up.announcement) {
-          $("announceBodyText").textContent = up.announcement;
-        }
-        if ($("announceUpdateInfo") && up.latestCommitSha) {
-          $("announceUpdateInfo").textContent = `Latest GitHub Update [${up.latestCommitSha}]: ${up.latestCommitMsg} (${up.latestCommitDate})`;
-        }
-        if (up.fetchOk && up.hasUpdate && $("btnAnnounceSysUpdate")) {
-          $("btnAnnounceSysUpdate").textContent = `⬆️ Update to ${up.latestVersion}`;
-        }
-      }).catch(() => { });
-    }, 400);
+  async function handleLogout() {
+    try {
+      const res = await api().Logout();
+      syncAuthUI(res);
+    } catch {
+      syncAuthUI({ ...state.auth, authenticated: false });
+    }
+    showAuthGate();
+    toast("Signed out of Darius DB", "info");
+  }
+
+  async function handleUpdateAuthCreds() {
+    const curPass = $("setAuthCurrentPass")?.value || "";
+    const newUser = ($("setAuthNewUser")?.value || "").trim();
+    const newPass = $("setAuthNewPass")?.value || "";
+    const confirmPass = $("setAuthConfirmPass")?.value || "";
+    if (!curPass) {
+      toast("Enter your current password first", "err");
+      $("setAuthCurrentPass")?.focus();
+      return;
+    }
+    if (!newUser) {
+      toast("Username cannot be empty", "err");
+      $("setAuthNewUser")?.focus();
+      return;
+    }
+    if (newPass && newPass !== confirmPass) {
+      toast("New password and confirmation do not match", "err");
+      $("setAuthConfirmPass")?.focus();
+      return;
+    }
+    const btn = $("btnUpdateAuthCreds");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Updating...";
+    }
+    try {
+      const updated = await api().UpdateCredentials(curPass, newUser, newPass);
+      syncAuthUI(updated);
+      if ($("setAuthCurrentPass")) $("setAuthCurrentPass").value = "";
+      if ($("setAuthNewPass")) $("setAuthNewPass").value = "";
+      if ($("setAuthConfirmPass")) $("setAuthConfirmPass").value = "";
+      if ($("setAuthNewUser")) $("setAuthNewUser").value = updated.username || newUser;
+      toast("Login credentials updated", "ok");
+    } catch (e) {
+      toast(errMsg(e), "err");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Update Credentials";
+      }
+    }
+  }
+
+  function wireBackendEventsOnce() {
+    if (state.eventsWired) return;
+    state.eventsWired = true;
 
     onEvent("status", (list) => {
       const prev = getStatus(state.dbEngine)?.state;
       state.statuses = list || [];
+      if (!state.auth?.authenticated) {
+        state.dashDirty = true;
+        return;
+      }
       if (state.tab === "dashboard") {
         renderDashboard();
       } else {
@@ -6696,27 +6799,132 @@ try {
       const k = `${p.engine}@${p.version}`;
       if (p.phase === "done") {
         delete state.downloads[k];
-        toast(p.message || `${p.engine}-${p.version} installed`, "ok");
+        if (state.auth?.authenticated) toast(p.message || `${p.engine}-${p.version} installed`, "ok");
       } else if (p.phase === "error") {
         delete state.downloads[k];
-        toast(`${p.engine} ${p.version}: ${p.message}`, "err");
+        if (state.auth?.authenticated) toast(`${p.engine} ${p.version}: ${p.message}`, "err");
       } else if (p.phase === "cancelled") {
         delete state.downloads[k];
-        toast(`Cancelled ${p.engine} ${p.version}`, "info");
+        if (state.auth?.authenticated) toast(`Cancelled ${p.engine} ${p.version}`, "info");
       } else {
         state.downloads[k] = p;
       }
-      renderActiveDownloads();
-      if (state.tab === "versions") renderVersions();
+      if (state.auth?.authenticated) {
+        renderActiveDownloads();
+        if (state.tab === "versions") renderVersions();
+      }
     });
 
     onEvent("navigate", (tab) => {
+      if (!state.auth?.authenticated) return;
       if (tab) switchTab(tab);
     });
 
     onEvent("app-updated", (build) => {
       toast(`✅ Darius DB updated and restarted cleanly (Build ${build || state.info?.version || ""})!`, "ok");
     });
+  }
+
+  async function enterDashboard() {
+    if ($("authGate")) $("authGate").hidden = true;
+    if ($("appShell")) $("appShell").hidden = false;
+    if ($("sqlFloatingWindows")) $("sqlFloatingWindows").hidden = false;
+
+    const statuses = (await api().Status().catch(() => [])) || [];
+    state.statuses = statuses;
+    switchTab("dashboard");
+    renderDashboard();
+    wireBackendEventsOnce();
+
+    if (!state.dashboardLoaded) {
+      state.dashboardLoaded = true;
+      // Load secondary metadata (catalog, cloud profiles, schedules, Windows Task Scheduler status)
+      // in the background right after Dashboard paints so first render isn't blocked by schtasks.exe.
+      Promise.all([
+        api().Catalog().catch(() => ({})),
+        api().CloudProfiles().catch(() => []),
+        api().Schedules().catch(() => []),
+        api().WindowsTaskStatus().catch(() => ({ registered: false, detail: "" })),
+      ]).then(([catalog, cloudProfiles, schedules, winTask]) => {
+        state.catalog = catalog || {};
+        state.cloudProfiles = cloudProfiles || [];
+        state.schedules = schedules || [];
+        state.winTask = winTask || { registered: false, detail: "" };
+        updateCloudBadge();
+        if (state.tab === "cloud") {
+          renderCloudView();
+        } else if (state.tab === "versions") {
+          renderVerEngineTabs();
+          renderVersions();
+        }
+      });
+
+      // Non-blocking live announcement & GitHub commit check on startup (deferred so Dashboard paints immediately)
+      setTimeout(() => {
+        api().CheckSystemUpdate().then((up) => {
+          if (!up) return;
+          if ($("announceBodyText") && up.announcement) {
+            $("announceBodyText").textContent = up.announcement;
+          }
+          if ($("announceUpdateInfo") && up.latestCommitSha) {
+            $("announceUpdateInfo").textContent = `Latest GitHub Update [${up.latestCommitSha}]: ${up.latestCommitMsg} (${up.latestCommitDate})`;
+          }
+          if (up.fetchOk && up.hasUpdate && $("btnAnnounceSysUpdate")) {
+            $("btnAnnounceSysUpdate").textContent = `⬆️ Update to ${up.latestVersion}`;
+          }
+        }).catch(() => { });
+      }, 400);
+    }
+  }
+
+  // ---- Init ----
+  async function init() {
+    wireEvents();
+    wireCloudEvents();
+    setupBrowserSplitters();
+    wireSqlColResizer();
+
+    // Paint theme/density as soon as settings arrive and check authentication state before entering Dashboard.
+    const infoPromise = api().Info();
+    const settingsPromise = api().GetSettings().then((settings) => {
+      state.settings = settings;
+      if (settings) {
+        applyTheme(settings.theme);
+        applyDensity(settings.density);
+      }
+      return settings;
+    });
+    const authPromise = api().GetAuthStatus
+      ? api().GetAuthStatus().catch(() => ({ authenticated: false, username: "dariusdb", isDefault: true }))
+      : Promise.resolve({ authenticated: false, username: "dariusdb", isDefault: true });
+
+    const [info, settings, auth] = await Promise.all([
+      infoPromise,
+      settingsPromise,
+      authPromise,
+    ]);
+
+    state.info = info;
+    state.settings = settings;
+
+    $("appVersion").textContent = "Lite Version " + info.version;
+    if ($("authVersionBadge")) {
+      $("authVersionBadge").textContent = "Lite Version " + info.version;
+    }
+    if ($("dashSystemBadge")) {
+      $("dashSystemBadge").textContent = "Darius DB · Lite Version " + info.version;
+    }
+    if ($("guideVersionBadge")) {
+      $("guideVersionBadge").textContent = "Darius DB · Lite Version " + info.version;
+    }
+    $("rootPathLabel").textContent = info.root;
+
+    syncAuthUI(auth);
+    if (state.auth.authenticated) {
+      await enterDashboard();
+    } else {
+      showAuthGate();
+    }
   }
 
   // ---- Cloud Databases View & Actions ----

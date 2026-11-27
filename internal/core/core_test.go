@@ -1777,6 +1777,59 @@ func TestBuildDownloadCandidatesAndDownloadOnceRejectsHTML(t *testing.T) {
 	}
 }
 
+func TestAuthCredentialsDefaultHashAndSettingsRoundTrip(t *testing.T) {
+	// Default credentials: dariusdb / admin when Auth is nil
+	if got := EffectiveAuthUsername(nil); got != "dariusdb" {
+		t.Fatalf("expected default username dariusdb, got %q", got)
+	}
+	if !IsDefaultAuthCredentials(nil) {
+		t.Fatal("expected nil AuthSettings to report IsDefaultAuthCredentials=true")
+	}
+	if !VerifyCredentials(nil, "dariusdb", "admin") {
+		t.Fatal("expected default credentials dariusdb/admin to verify")
+	}
+	if !VerifyCredentials(nil, "  DariusDB ", "admin") {
+		t.Fatal("expected case-insensitive trimmed username to verify")
+	}
+	if VerifyCredentials(nil, "dariusdb", "ADMIN") {
+		t.Fatal("expected password check to be case-sensitive")
+	}
+	if VerifyCredentials(nil, "wrong", "admin") || VerifyCredentials(nil, "dariusdb", "wrong") {
+		t.Fatal("expected invalid credentials to fail")
+	}
+
+	// Custom hashed credentials & settings persistence
+	hash, err := HashAuthPassword("s3cr3tPass!")
+	if err != nil {
+		t.Fatalf("HashAuthPassword failed: %v", err)
+	}
+	if strings.Contains(hash, "s3cr3tPass!") || !strings.HasPrefix(hash, "pbkdf2-sha256$") {
+		t.Fatalf("unexpected password hash format: %q", hash)
+	}
+
+	dir := t.TempDir()
+	st := LoadSettings(dir)
+	if err := st.Update(func(s *Settings) {
+		s.Auth = &AuthSettings{Username: "devadmin", PasswordHash: hash}
+	}); err != nil {
+		t.Fatalf("save auth settings: %v", err)
+	}
+
+	reloaded := LoadSettings(dir).Get()
+	if reloaded.Auth == nil || reloaded.Auth.Username != "devadmin" {
+		t.Fatalf("unexpected reloaded auth settings: %+v", reloaded.Auth)
+	}
+	if IsDefaultAuthCredentials(reloaded.Auth) {
+		t.Fatal("expected custom credentials not to report default")
+	}
+	if !VerifyCredentials(reloaded.Auth, "devadmin", "s3cr3tPass!") {
+		t.Fatal("expected custom credentials to verify after reload")
+	}
+	if VerifyCredentials(reloaded.Auth, "dariusdb", "admin") {
+		t.Fatal("expected old default credentials to be rejected after custom password set")
+	}
+}
+
 
 
 

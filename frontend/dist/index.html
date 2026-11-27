@@ -19,7 +19,66 @@
 </head>
 
 <body>
-  <div class="shell">
+  <!-- LOGIN GATE (shown before entering Dashboard) -->
+  <div class="auth-gate" id="authGate" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+    <div class="auth-card" id="authCard">
+      <div class="auth-brand">
+        <div class="brand-logo auth-logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="38" height="38">
+            <defs>
+              <linearGradient id="gAuth" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#0f2942" />
+                <stop offset="100%" stop-color="#0d9488" />
+              </linearGradient>
+            </defs>
+            <rect width="32" height="32" rx="8" fill="url(#gAuth)" />
+            <ellipse cx="16" cy="10" rx="8" ry="3" fill="#fff" />
+            <path d="M8 12v4.5c0 1.65 3.58 3 8 3s8-1.35 8-3V12c0 1.65-3.58 3-8 3s-8-1.35-8-3z" fill="#d7f6f2" />
+            <path d="M8 18.2v4.3c0 1.65 3.58 3 8 3s8-1.35 8-3v-4.3c0 1.65-3.58 3-8 3s-8-1.35-8-3z" fill="#bcebe5" />
+            <circle cx="24.8" cy="24.8" r="2.7" fill="#34d399" stroke="#0f172a" stroke-width="1.4" />
+          </svg>
+        </div>
+        <div>
+          <div class="auth-title-row">
+            <h1 id="authTitle">Darius DB</h1>
+            <span class="pill accent" id="authVersionBadge">Lite Version 0.1.6</span>
+          </div>
+          <p class="auth-subtitle">Sign in to access your local &amp; cloud database stack</p>
+        </div>
+      </div>
+
+      <form id="formAuthLogin" class="auth-form" autocomplete="off">
+        <label class="field">
+          <span>Username</span>
+          <input type="text" id="authUsername" class="input" required autocomplete="username" placeholder="dariusdb"
+            spellcheck="false" />
+        </label>
+        <label class="field">
+          <span>Password</span>
+          <div class="pass-wrap">
+            <input type="password" id="authPassword" class="input" required autocomplete="current-password"
+              placeholder="Enter password" />
+            <button type="button" class="pass-toggle-btn" title="Show password" aria-label="Show password"
+              onclick="const i=this.previousElementSibling;const s=i.type==='password';i.type=s?'text':'password';this.textContent=s?'🙈':'👁️';this.title=s?'Hide password':'Show password';">👁️</button>
+          </div>
+        </label>
+        <div class="auth-error" id="authError" role="alert" hidden></div>
+        <button type="submit" class="btn primary auth-submit" id="btnAuthSubmit">Sign In to Dashboard</button>
+      </form>
+
+      <div class="auth-hint" id="authDefaultHint">
+        Default login: <code>dariusdb</code> / <code>admin</code> · You can change this anytime in Settings.
+      </div>
+
+      <div class="auth-foot">
+        <button type="button" class="btn xs ghost" id="btnAuthTray" title="Minimize to Windows system tray">Hide to
+          Tray</button>
+        <button type="button" class="btn xs danger-ghost" id="btnAuthQuit" title="Stop services &amp; quit">Quit</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="shell" id="appShell" hidden>
     <aside class="sidebar">
       <div class="brand">
         <div class="brand-logo" aria-hidden="true">
@@ -137,6 +196,15 @@
           </svg>
           <span>Root Folder</span>
         </button>
+        <button class="side-action logout" id="btnSideLogout" title="Sign out and lock Darius DB dashboard">
+          <svg viewBox="0 0 24 24">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+            <polyline points="16 17 21 12 16 7" />
+            <line x1="21" y1="12" x2="9" y2="12" />
+          </svg>
+          <span>Logout</span>
+          <span class="side-user-tag" id="sideAuthUser">dariusdb</span>
+        </button>
         <div class="side-row">
           <button class="side-mini" id="btnSideTray" title="Minimize to tray (Ctrl+Shift+H)">Hide</button>
           <button class="side-mini danger" id="btnSideQuit" title="Stop services &amp; quit">Quit</button>
@@ -193,6 +261,9 @@
                 <rect x="6" y="6" width="12" height="12" rx="1.5" />
               </svg>
               Stop All
+            </button>
+            <button class="btn sm danger-ghost" id="btnDashLogout" title="Sign out and return to login screen">
+              🔒 Logout
             </button>
           </div>
         </header>
@@ -766,6 +837,54 @@
                 <span>Custom Catalog JSON URL (optional)</span>
                 <input type="url" id="setCatalogUrl" class="input" placeholder="https://example.com/catalog.json" />
               </label>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h2>Login Credentials</h2>
+              <span class="pill warn" id="authCredsBadge">Default credentials</span>
+            </div>
+            <p class="muted" style="margin:0 0 10px">
+              Change the username and password required to unlock the Darius DB dashboard. Passwords are stored locally
+              as salted PBKDF2-SHA256 hashes.
+            </p>
+            <div class="form-grid">
+              <label class="field">
+                <span>Current Password *</span>
+                <div class="pass-wrap">
+                  <input type="password" id="setAuthCurrentPass" class="input" autocomplete="current-password"
+                    placeholder="Enter current password" />
+                  <button type="button" class="pass-toggle-btn" title="Show password" aria-label="Show password"
+                    onclick="const i=this.previousElementSibling;const s=i.type==='password';i.type=s?'text':'password';this.textContent=s?'🙈':'👁️';this.title=s?'Hide password':'Show password';">👁️</button>
+                </div>
+              </label>
+              <label class="field">
+                <span>Username *</span>
+                <input type="text" id="setAuthNewUser" class="input" autocomplete="username" placeholder="dariusdb"
+                  spellcheck="false" />
+              </label>
+              <label class="field">
+                <span>New Password (optional if only changing username)</span>
+                <div class="pass-wrap">
+                  <input type="password" id="setAuthNewPass" class="input" autocomplete="new-password"
+                    placeholder="Min 4 characters" />
+                  <button type="button" class="pass-toggle-btn" title="Show password" aria-label="Show password"
+                    onclick="const i=this.previousElementSibling;const s=i.type==='password';i.type=s?'text':'password';this.textContent=s?'🙈':'👁️';this.title=s?'Hide password':'Show password';">👁️</button>
+                </div>
+              </label>
+              <label class="field">
+                <span>Confirm New Password</span>
+                <div class="pass-wrap">
+                  <input type="password" id="setAuthConfirmPass" class="input" autocomplete="new-password"
+                    placeholder="Re-enter new password" />
+                  <button type="button" class="pass-toggle-btn" title="Show password" aria-label="Show password"
+                    onclick="const i=this.previousElementSibling;const s=i.type==='password';i.type=s?'text':'password';this.textContent=s?'🙈':'👁️';this.title=s?'Hide password':'Show password';">👁️</button>
+                </div>
+              </label>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:12px">
+              <button type="button" class="btn sm primary" id="btnUpdateAuthCreds">Update Credentials</button>
             </div>
           </div>
 

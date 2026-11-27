@@ -30,6 +30,7 @@ type Settings struct {
 	GitHubToken       string                     `json:"githubToken,omitempty"`
 	Theme             string                     `json:"theme"`             // system | dark | light
 	Density           string                     `json:"density,omitempty"` // comfortable | compact
+	Auth              *AuthSettings              `json:"auth,omitempty"`
 	CloudConnections  []CloudConnection          `json:"cloudConnections,omitempty"`
 	Schedules         []BackupSyncSchedule       `json:"schedules,omitempty"`
 }
@@ -181,6 +182,10 @@ func (s *Settings) clone() Settings {
 	}
 	if len(s.Schedules) > 0 {
 		c.Schedules = append([]BackupSyncSchedule(nil), s.Schedules...)
+	}
+	if s.Auth != nil {
+		ac := *s.Auth
+		c.Auth = &ac
 	}
 	return c
 }

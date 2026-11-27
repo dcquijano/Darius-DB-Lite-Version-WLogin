@@ -1069,6 +1069,13 @@
   function handleKeyDown(e) {
     if (!host) return;
     if (e.defaultPrevented) return;
+    if (host.isAuthLocked?.()) {
+      if ((e.key || "") === "F5") {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      return;
+    }
 
     const modalShortcuts = $("modalShortcuts");
     const shortcutsOpen = !!(modalShortcuts && !modalShortcuts.hidden);
