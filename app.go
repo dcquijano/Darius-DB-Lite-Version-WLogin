@@ -197,6 +197,9 @@ func (a *App) trayTooltip() string {
 }
 
 func (a *App) trayTooltipFrom(st []core.ServiceStatus) string {
+	if !a.isAuthenticated() {
+		return "Darius DB (Lite Version 0.1.6) — Locked (Sign in required)"
+	}
 	var running []string
 	for _, s := range st {
 		if s.State == core.StateRunning {
@@ -210,14 +213,47 @@ func (a *App) trayTooltipFrom(st []core.ServiceStatus) string {
 }
 
 func (a *App) buildTrayMenu() []tray.MenuItem {
+	authed := a.isAuthenticated()
 	st := a.mgr.Status()
+	openLabel := "Open Darius DB (Lite Version 0.1.6)"
+	if !authed {
+		openLabel = "Sign In to Darius DB (Lite Version 0.1.6)..."
+	}
 	items := []tray.MenuItem{
-		{Label: "Open Darius DB (Lite Version 0.1.6)", Default: true, Action: a.ShowWindow},
-		{Separator: true},
-		{Label: "Start All", Action: func() { _ = a.mgr.StartAll() }},
-		{Label: "Stop All", Action: func() { _ = a.mgr.StopAll() }},
+		{Label: openLabel, Default: true, Action: a.ShowWindow},
 		{Separator: true},
 	}
+	if !authed {
+		items = append(items,
+			tray.MenuItem{Label: "🔒 Locked — Login & password required", Disabled: true},
+			tray.MenuItem{Separator: true},
+		)
+	}
+	items = append(items,
+		tray.MenuItem{
+			Label:    "Start All",
+			Disabled: !authed,
+			Action: func() {
+				if !a.isAuthenticated() {
+					a.ShowWindow()
+					return
+				}
+				_ = a.mgr.StartAll()
+			},
+		},
+		tray.MenuItem{
+			Label:    "Stop All",
+			Disabled: !authed,
+			Action: func() {
+				if !a.isAuthenticated() {
+					a.ShowWindow()
+					return
+				}
+				_ = a.mgr.StopAll()
+			},
+		},
+		tray.MenuItem{Separator: true},
+	)
 	for _, s := range st {
 		s := s
 		switch s.State {
@@ -228,8 +264,15 @@ func (a *App) buildTrayMenu() []tray.MenuItem {
 			})
 		case core.StateRunning:
 			items = append(items, tray.MenuItem{
-				Label:  fmt.Sprintf("● %s (:%d) — Stop", s.Name, s.Port),
-				Action: func() { _ = a.mgr.Stop(s.Engine) },
+				Label:    fmt.Sprintf("● %s (:%d) — Stop", s.Name, s.Port),
+				Disabled: !authed,
+				Action: func() {
+					if !a.isAuthenticated() {
+						a.ShowWindow()
+						return
+					}
+					_ = a.mgr.Stop(s.Engine)
+				},
 			})
 		case core.StateStarting, core.StateStopping:
 			items = append(items, tray.MenuItem{
@@ -238,23 +281,66 @@ func (a *App) buildTrayMenu() []tray.MenuItem {
 			})
 		default:
 			items = append(items, tray.MenuItem{
-				Label:  fmt.Sprintf("○ %s (:%d) — Start", s.Name, s.Port),
-				Action: func() { _ = a.mgr.Start(s.Engine) },
+				Label:    fmt.Sprintf("○ %s (:%d) — Start", s.Name, s.Port),
+				Disabled: !authed,
+				Action: func() {
+					if !a.isAuthenticated() {
+						a.ShowWindow()
+						return
+					}
+					_ = a.mgr.Start(s.Engine)
+				},
 			})
 		}
 	}
 	items = append(items,
 		tray.MenuItem{Separator: true},
-		tray.MenuItem{Label: "Open Built-in Terminal", Action: func() {
-			a.ShowWindow()
-			if a.ctx != nil {
-				runtime.EventsEmit(a.ctx, "navigate", "terminal")
-			}
-		}},
-		tray.MenuItem{Label: "Open Data Folder", Action: func() { _ = a.OpenFolder("data") }},
+		tray.MenuItem{
+			Label:    "Open Built-in Terminal",
+			Disabled: !authed,
+			Action: func() {
+				if !a.isAuthenticated() {
+					a.ShowWindow()
+					return
+				}
+				a.ShowWindow()
+				if a.ctx != nil {
+					runtime.EventsEmit(a.ctx, "navigate", "terminal")
+				}
+			},
+		},
+		tray.MenuItem{
+			Label:    "Open Data Folder",
+			Disabled: !authed,
+			Action: func() {
+				if !a.isAuthenticated() {
+					a.ShowWindow()
+					return
+				}
+				_ = a.OpenFolder("data")
+			},
+		},
 		tray.MenuItem{Separator: true},
-		tray.MenuItem{Label: "Quit Darius DB (Lite Version 0.1.6)", Action: a.QuitApp},
 	)
+	if authed {
+		items = append(items, tray.MenuItem{
+			Label: "Logout (Lock Darius DB)",
+			Action: func() {
+				_ = a.Logout()
+			},
+		})
+	}
+	items = append(items, tray.MenuItem{
+		Label:    "Quit Darius DB (Lite Version 0.1.6)",
+		Disabled: !authed,
+		Action: func() {
+			if !a.isAuthenticated() {
+				a.ShowWindow()
+				return
+			}
+			a.QuitApp()
+		},
+	})
 	return items
 }
 
@@ -301,14 +387,49 @@ func (a *App) QuitApp() {
 
 // ---------------------------------------------------------------- Services
 
-func (a *App) Status() []core.ServiceStatus        { return a.mgr.Status() }
-func (a *App) Start(engine string) error           { return a.mgr.Start(engine) }
-func (a *App) Stop(engine string) error            { return a.mgr.Stop(engine) }
-func (a *App) Restart(engine string) error         { return a.mgr.Restart(engine) }
-func (a *App) StartAll() error                     { return a.mgr.StartAll() }
-func (a *App) StopAll() error                      { return a.mgr.StopAll() }
-func (a *App) SetActive(engine, name string) error { return a.mgr.SetActive(engine, name) }
-func (a *App) Uninstall(engine, name string) error { return a.mgr.Uninstall(engine, name) }
+func (a *App) Status() []core.ServiceStatus { return a.mgr.Status() }
+func (a *App) Start(engine string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
+	return a.mgr.Start(engine)
+}
+func (a *App) Stop(engine string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
+	return a.mgr.Stop(engine)
+}
+func (a *App) Restart(engine string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
+	return a.mgr.Restart(engine)
+}
+func (a *App) StartAll() error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
+	return a.mgr.StartAll()
+}
+func (a *App) StopAll() error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
+	return a.mgr.StopAll()
+}
+func (a *App) SetActive(engine, name string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
+	return a.mgr.SetActive(engine, name)
+}
+func (a *App) Uninstall(engine, name string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
+	return a.mgr.Uninstall(engine, name)
+}
 
 // ---------------------------------------------------------------- Catalog & Downloads
 
@@ -320,14 +441,23 @@ func (a *App) RefreshCatalog() (core.Catalog, error) {
 }
 
 func (a *App) AddCatalogEntry(engine, version, url, note string) (core.Catalog, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	return core.AddCustomCatalogEntry(a.paths, engine, version, url, note)
 }
 
 func (a *App) Install(engine, version, url string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	return a.dl.Install(engine, version, url)
 }
 
 func (a *App) InstallFromZip(engine string) (string, error) {
+	if err := a.requireAuth(); err != nil {
+		return "", err
+	}
 	if a.ctx == nil {
 		return "", errors.New("window not ready")
 	}
@@ -442,6 +572,9 @@ func (a *App) TerminalCancel() { a.term.Cancel() }
 // ---------------------------------------------------------------- Folders, Terminal & Helpers
 
 func (a *App) OpenFolder(kind string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	switch kind {
 	case "root":
 		return core.OpenFolder(a.paths.Root)
@@ -688,6 +821,25 @@ func fallback(s, def string) string {
 
 // ---------------------------------------------------------------- Auth & Credentials
 
+func (a *App) isAuthenticated() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.authenticated
+}
+
+func (a *App) requireAuth() error {
+	if !a.isAuthenticated() {
+		return errors.New("authentication required — please sign in first")
+	}
+	return nil
+}
+
+func (a *App) refreshTrayTooltip() {
+	if a.tr != nil && a.mgr != nil {
+		go a.tr.SetTooltip(a.trayTooltip())
+	}
+}
+
 func (a *App) authStatusLocked() core.AuthStatus {
 	cur := a.settings.Get()
 	return core.AuthStatus{
@@ -716,6 +868,10 @@ func (a *App) Login(username, password string) (core.AuthStatus, error) {
 	a.authenticated = true
 	st := a.authStatusLocked()
 	a.mu.Unlock()
+	a.refreshTrayTooltip()
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "auth-changed", st)
+	}
 	return st, nil
 }
 
@@ -724,6 +880,10 @@ func (a *App) Logout() core.AuthStatus {
 	a.authenticated = false
 	st := a.authStatusLocked()
 	a.mu.Unlock()
+	a.refreshTrayTooltip()
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "auth-changed", st)
+	}
 	return st
 }
 
@@ -792,6 +952,9 @@ func (a *App) GetSettings() core.Settings {
 }
 
 func (a *App) SaveSettings(s core.Settings) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	for id, es := range s.Engines {
 		if es.Port < 1 || es.Port > 65535 {
 			return fmt.Errorf("invalid port for %s: %d (must be 1–65535)", id, es.Port)
@@ -1590,10 +1753,16 @@ func (a *App) RedisDelete(db int, key string) error {
 }
 
 func (a *App) Repair(target string, resetConfigs bool) (*core.RepairReport, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	return a.mgr.Repair(target, resetConfigs)
 }
 
 func (a *App) RepairSystem(opts core.RepairOptions) (*core.RepairReport, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	return a.mgr.RepairWithOptions(opts)
 }
 

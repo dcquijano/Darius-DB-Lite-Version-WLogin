@@ -6711,14 +6711,17 @@ try {
   }
 
   async function handleLogout() {
+    const wasAuthed = !!state.auth?.authenticated;
     try {
       const res = await api().Logout();
       syncAuthUI(res);
     } catch {
       syncAuthUI({ ...state.auth, authenticated: false });
     }
-    showAuthGate();
-    toast("Signed out of Darius DB", "info");
+    if ($("authGate")?.hidden) {
+      showAuthGate();
+      if (wasAuthed) toast("Signed out of Darius DB", "info");
+    }
   }
 
   async function handleUpdateAuthCreds() {
@@ -6818,6 +6821,16 @@ try {
     onEvent("navigate", (tab) => {
       if (!state.auth?.authenticated) return;
       if (tab) switchTab(tab);
+    });
+
+    onEvent("auth-changed", (authStatus) => {
+      if (!authStatus || typeof authStatus !== "object") return;
+      const wasAuthed = !!state.auth?.authenticated;
+      syncAuthUI(authStatus);
+      if (wasAuthed && !authStatus.authenticated && $("authGate")?.hidden) {
+        showAuthGate();
+        toast("Signed out of Darius DB", "info");
+      }
     });
 
     onEvent("app-updated", (build) => {
