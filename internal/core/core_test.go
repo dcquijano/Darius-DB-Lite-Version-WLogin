@@ -1111,15 +1111,15 @@ func TestMergeUpdaterCommitChangelogDeduplicatesSHA(t *testing.T) {
 
 func TestUpdaterRepoEndpointsAndFallbackOrder(t *testing.T) {
 	repos := updaterCandidateRepos()
-	if len(repos) != 2 {
-		t.Fatalf("expected 2 candidate repos, got %d", len(repos))
+	if len(repos) != 1 {
+		t.Fatalf("expected 1 candidate repo, got %d", len(repos))
 	}
-	if repos[0].repo != "Darius-DB-Lite-Releases" || repos[1].repo != "Darius-DB-Lite-Version" {
-		t.Fatalf("unexpected repo priority order: %+v", repos)
+	if repos[0].repo != "Darius-DB-Lite-Version-With-Login" {
+		t.Fatalf("unexpected primary repo: %+v", repos)
 	}
-	if !strings.Contains(repos[0].versionJSONURL, "/Darius-DB-Lite-Releases/main/version.json") ||
-		!strings.Contains(repos[0].releasesURL, "/Darius-DB-Lite-Releases/releases/latest") ||
-		!strings.Contains(repos[0].rawInstallerBase, "/Darius-DB-Lite-Releases/main/installer") {
+	if !strings.Contains(repos[0].versionJSONURL, "/Darius-DB-Lite-Version-With-Login/main/version.json") ||
+		!strings.Contains(repos[0].releasesURL, "/Darius-DB-Lite-Version-With-Login/releases/latest") ||
+		!strings.Contains(repos[0].rawInstallerBase, "/Darius-DB-Lite-Version-With-Login/main/installer") {
 		t.Fatalf("unexpected primary releases repo endpoints: %+v", repos[0])
 	}
 }

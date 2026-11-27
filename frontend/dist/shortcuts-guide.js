@@ -202,7 +202,8 @@
   };
 
   const QUICKSTART_CHECKLIST = [
-    { id: "chk-install", label: "Install at least one engine in Versions (MariaDB, MySQL, PostgreSQL, Redis, PHP, or Mailpit)", goTab: "versions", goLabel: "Open Versions" },
+    { id: "chk-login", label: "Sign in on the Login Gate (default dariusdb / admin) and update your password in Settings → Login Credentials", goTab: "settings", goLabel: "Login Credentials" },
+    { id: "chk-install", label: "Install at least one engine in Versions (Apache, PHP, MariaDB, MySQL, PostgreSQL, Redis, or Mailpit)", goTab: "versions", goLabel: "Open Versions" },
     { id: "chk-start", label: "Start your services on Dashboard (press F8 / Ctrl+Shift+S for Start All; F9 / Alt+Shift+X for Stop All)", goTab: "dashboard", goLabel: "Open Dashboard" },
     { id: "chk-db", label: "Open Database Browser, create a database (+ New), and run your first query with Ctrl+Enter", goTab: "database", goLabel: "Open Database" },
     { id: "chk-backup", label: "Test Import (.sql/.csv/.bak) or Full .zip Backup to keep snapshots safe", goTab: "database", goLabel: "Database Tools" },
@@ -213,6 +214,30 @@
   const GUIDE_STEPS = [
     {
       num: 1,
+      id: "step-login-security",
+      badge: "Security",
+      title: "Sign In, Logout & Locked System Tray Restrictions",
+      summary: "Protect your database stack with the built-in Login Gate, one-click Logout, and locked tray/backend guards.",
+      shortcut: "Alt+7",
+      images: [
+        { src: "guide-images/login-gate.jpg", caption: "Login Gate — sign in with default dariusdb / admin before accessing Dashboard controls" },
+        { src: "guide-images/tray-locked.jpg", caption: "Locked System Tray — Start All, Stop All, per-service controls, Terminal, Data Folder & Quit stay disabled until signed in" },
+        { src: "guide-images/dashboard-overview.jpg", caption: "Authenticated Dashboard — Logout buttons in top bar & sidebar lock Darius DB instantly" },
+      ],
+      steps: [
+        "When Darius DB opens, the <strong>Login Gate</strong> appears before the Dashboard. Sign in with the default credentials: Username <code>dariusdb</code> and Password <code>admin</code> (use the eye button to toggle visibility).",
+        "<strong>Change Default Credentials:</strong> Open <strong>Settings</strong> (<kbd class=\"kbd\">Alt</kbd>+<kbd class=\"kbd\">7</kbd>) → <strong>Login Credentials</strong>, enter your current password, choose a new username and/or password (minimum 4 characters), and click <strong>Update Credentials</strong>. Passwords are stored locally in <code>settings.json</code> as salted <strong>PBKDF2-SHA256</strong> hashes.",
+        "<strong>Sign Out / Lock Anytime:</strong> Click <strong>🔒 Logout</strong> in the Dashboard header, click <strong>Logout</strong> in the left sidebar footer, or right-click the Windows System Tray icon → <strong>Logout (Lock Darius DB)</strong> to immediately lock the UI and tray.",
+        "<strong>Locked-State Restrictions:</strong> While signed out, the Windows System Tray displays <em>Locked — Login &amp; password required</em> and disables <strong>Start All</strong>, <strong>Stop All</strong>, every service start/stop toggle, <strong>Open Built-in Terminal</strong>, <strong>Open Data Folder</strong>, and <strong>Quit</strong>. Only <strong>Sign In to Darius DB...</strong> stays active, and protected backend IPC actions (starting/stopping services, editing settings/configs, running terminal commands, installs, repairs, and system updates) reject unauthenticated calls.",
+      ],
+      tip: "Closing the window hides Darius DB to the System Tray without logging you out; click Logout whenever you step away from a shared PC so tray controls lock immediately.",
+      actions: [
+        { label: "Manage Login Credentials →", type: "tab", target: "settings", primary: true },
+        { label: "Open Dashboard →", type: "tab", target: "dashboard" },
+      ],
+    },
+    {
+      num: 2,
       id: "step-install",
       badge: "Setup",
       title: "Install Portable Database & Web Engines",
@@ -224,9 +249,9 @@
       steps: [
         "Open the <strong>Versions</strong> tab in the left sidebar (or press <kbd class=\"kbd\">Alt</kbd>+<kbd class=\"kbd\">4</kbd>).",
         "Pick the engine you want from the top tabs: <strong>Apache</strong>, <strong>PHP</strong>, <strong>MariaDB</strong>, <strong>MySQL</strong>, <strong>PostgreSQL</strong>, <strong>MS SQL Server</strong>, <strong>Redis</strong>, or <strong>Mailpit</strong>.",
-        "Click <strong>↻ Check Newest Versions</strong> (<kbd class=\"kbd\">Alt</kbd>+<kbd class=\"kbd\">R</kbd>) to fetch the latest upstream releases.",
+        "Click <strong>↻ Check Newest Versions</strong> (<kbd class=\"kbd\">Alt</kbd>+<kbd class=\"kbd\">R</kbd>) to fetch the latest upstream releases (Apache 2.4.71, PHP 8.6–8.1, MariaDB 13.1.2 / 12.3.4 / 11.8.10 / 11.4.14, MySQL 26.10.0 / 9.7.4 / 8.4.13 / 8.0.46, PostgreSQL 19.0 / 18.7 / 17.12, MS SQL 2025, Redis 8.10.3, Mailpit 1.34.0).",
         "Click <strong>Download</strong> next to your preferred version, or click <strong>Import .zip</strong> (<kbd class=\"kbd\">Alt</kbd>+<kbd class=\"kbd\">I</kbd>) for an offline portable archive.",
-        "To run multiple versions side by side (for example MariaDB 13.0 and 11.4, or PHP 8.2 / 8.3 / 8.4), install both and switch anytime — each major version uses its own <code>data/</code> folder so switching never corrupts data.",
+        "To run multiple versions side by side (for example MariaDB 13.1 and 11.4, or PHP 8.1 – 8.6), install both and switch anytime — each major version uses its own <code>data/</code> folder so switching never corrupts data.",
       ],
       tip: "Removing an old engine version in Versions only deletes its binaries in bin/; your databases in data/ stay completely untouched.",
       actions: [
@@ -235,14 +260,14 @@
       ],
     },
     {
-      num: 2,
+      num: 3,
       id: "step-dashboard",
       badge: "Daily Use",
       title: "Start, Stop & Configure Auto-Run on Dashboard",
       summary: "Control all engines with one click, live ports/PIDs, and Auto-Run presets.",
       shortcut: "Alt+1",
       images: [
-        { src: "guide-images/dashboard-overview.jpg", caption: "Services Dashboard — Start/Stop engines, switch versions, and monitor ports & PIDs" },
+        { src: "guide-images/dashboard-overview.jpg", caption: "Services Dashboard — Start/Stop engines, switch versions, Logout lock, and monitor ports & PIDs" },
         { src: "guide-images/dashboard-auto-run.jpg", caption: "Auto-Run Bar — toggle auto-start on launch and pick per-service pills or presets" },
       ],
       steps: [
@@ -250,7 +275,7 @@
         "Click <strong>Start All</strong> (<kbd class=\"kbd\">F8</kbd>, <kbd class=\"kbd\">Ctrl</kbd>+<kbd class=\"kbd\">Shift</kbd>+<kbd class=\"kbd\">S</kbd>, or <kbd class=\"kbd\">Alt</kbd>+<kbd class=\"kbd\">Shift</kbd>+<kbd class=\"kbd\">S</kbd>) to launch all enabled engines, or <strong>Stop All</strong> (<kbd class=\"kbd\">F9</kbd>, <kbd class=\"kbd\">Ctrl</kbd>+<kbd class=\"kbd\">Shift</kbd>+<kbd class=\"kbd\">X</kbd>, or <kbd class=\"kbd\">Alt</kbd>+<kbd class=\"kbd\">Shift</kbd>+<kbd class=\"kbd\">X</kbd>) to turn everything off — use <kbd class=\"kbd\">F8</kbd>/<kbd class=\"kbd\">F9</kbd> or <kbd class=\"kbd\">Alt</kbd>+<kbd class=\"kbd\">Shift</kbd>+<kbd class=\"kbd\">X</kbd> if Windows/Edge intercepts <kbd class=\"kbd\">Ctrl</kbd>+<kbd class=\"kbd\">Shift</kbd>+<kbd class=\"kbd\">X</kbd>.",
         "For PHP/Laravel/WordPress apps, use the unified <strong>MySQL / MariaDB (Port 3306)</strong> selector — Darius DB automatically stops the conflicting engine before switching so port <code>3306</code> stays clean.",
         "Use the <strong>Auto-Run Bar</strong> at the top of Dashboard to toggle which services launch automatically whenever Darius DB opens (or pick quick presets like <em>MySQL + Apache</em> or <em>Match Running</em>).",
-        "Click <strong>Hide</strong> (<kbd class=\"kbd\">Ctrl</kbd>+<kbd class=\"kbd\">Shift</kbd>+<kbd class=\"kbd\">H</kbd>) to minimize Darius DB to the Windows System Tray while services keep running.",
+        "Click <strong>Hide</strong> (<kbd class=\"kbd\">Ctrl</kbd>+<kbd class=\"kbd\">Shift</kbd>+<kbd class=\"kbd\">H</kbd>) to minimize Darius DB to the Windows System Tray while services keep running, or click <strong>🔒 Logout</strong> to lock the dashboard and System Tray.",
       ],
       tip: "On first start, Darius DB automatically generates clean default config files in etc/ and initializes each engine's data/ directory.",
       actions: [
@@ -258,7 +283,7 @@
       ],
     },
     {
-      num: 3,
+      num: 4,
       id: "step-web",
       badge: "Web Stack",
       title: "Host Local Websites, PHP Apps & Mailpit Email Testing",
@@ -274,14 +299,14 @@
         "Scroll to the <strong>Full-Stack Architecture</strong> card on Dashboard and click <strong>📋 Copy PHP PDO Snippet</strong> for a ready-to-use, hardened <code>utf8mb4</code> prepared-statement PHP connection script.",
         "Start <strong>Mailpit</strong> to capture outgoing local emails via SMTP on port <code>1025</code> and view them in the Mailpit web inbox at <code>http://localhost:8025/</code>.",
       ],
-      tip: "Switch between PHP 8.2, 8.3, and 8.4 directly from the PHP version dropdown on Dashboard — Apache reloads with the chosen PHP version.",
+      tip: "Switch between PHP 8.1 – 8.6 directly from the PHP version dropdown on Dashboard — Apache reloads with the chosen PHP version and automatically hardlinks etc/php/php.ini for PHP CLI tools.",
       actions: [
         { label: "Open Dashboard →", type: "tab", target: "dashboard", primary: true },
         { label: "Open www/ Folder", type: "folder", target: "www" },
       ],
     },
     {
-      num: 4,
+      num: 5,
       id: "step-database",
       badge: "Core",
       title: "Browse Databases, Multi-Tab SQL, Row CRUD & Redis",
@@ -312,7 +337,7 @@
       ],
     },
     {
-      num: 5,
+      num: 6,
       id: "step-backup",
       badge: "Data Safety",
       title: "Import, Export, Full .zip Backup & .bak Restore",
@@ -328,7 +353,7 @@
         "<strong>Import (<kbd class=\"kbd\">Alt</kbd>+<kbd class=\"kbd\">I</kbd>):</strong> In the Database tab, click <strong>📥 Import</strong>, browse for a <code>.sql</code> dump, <code>.csv</code> spreadsheet (auto-creates columns from CSV headers), MS SQL <code>.bak</code>, or PostgreSQL <code>.backup</code> file, verify the target database name, and click <strong>Import Now</strong>.",
         "<strong>MS SQL .bak Restore:</strong> On MS SQL Server, click <strong>Restore .bak</strong> — Darius DB automatically runs <code>RESTORE FILELISTONLY</code> and relocates logical data/log files cleanly into <code>data/mssql/</code>.",
         "<strong>Export (<kbd class=\"kbd\">Alt</kbd>+<kbd class=\"kbd\">E</kbd>):</strong> Click <strong>📤 Export</strong> and choose <em>Entire Database</em>, <em>Current Table</em>, or <em>Selected Tables</em>. Pick <code>.sql</code> (toggle Structure and/or Data), <code>.zip</code>, or single-table <code>.csv</code>.",
-        "<strong>Full .zip Backup (<kbd class=\"kbd\">Alt</kbd>+<kbd class=\"kbd\">B</kbd>):</strong> Click <strong>📦 Backup .zip</strong> to export a complete portable archive containing the full SQL dump, per-table CSV files, and a <code>manifest.json</code> with live progress tracking.",
+        "<strong>Full .zip Backup (<kbd class=\"kbd\">Alt</kbd>+<kbd class=\"kbd\">B</kbd>):</strong> Click <strong>📦 Backup .zip</strong> to export a complete portable archive containing the full SQL dump, per-table CSV files, and a <code>manifest.json</code> with live progress tracking. Click any saved export/backup toast to open the file in Explorer.",
       ],
       tip: "If the target database name does not exist yet during Import, Darius DB creates it automatically.",
       actions: [
@@ -337,7 +362,7 @@
       ],
     },
     {
-      num: 6,
+      num: 7,
       id: "step-cloud",
       badge: "Cloud & Sync",
       title: "Cloud Databases & Daily 2:00 AM Auto-Sync / Backup",
@@ -367,7 +392,7 @@
       ],
     },
     {
-      num: 7,
+      num: 8,
       id: "step-config-term",
       badge: "Power Tools",
       title: "Edit Config Files, View Live Logs & Use Built-in Terminal",
@@ -391,22 +416,22 @@
       ],
     },
     {
-      num: 8,
+      num: 9,
       id: "step-repair-update",
       badge: "Maintenance",
       title: "Self-Healing Repair, System Updater & Settings",
-      summary: "Recover stuck ports/locks safely, update Darius DB in 1 click, and customize ports & themes.",
+      summary: "Recover stuck ports/locks safely, update Darius DB in 1 click, and customize ports, credentials & themes.",
       shortcut: "Ctrl+Shift+R / U",
       images: [
         { src: "guide-images/repair-diagnostics.jpg", caption: "Self-Healing Repair & Diagnostics — fix configs, stale locks & ports safely (Ctrl+Shift+R / A)" },
         { src: "guide-images/system-version-updater.jpg", caption: "GitHub System Version Updater — check releases, view commits & update in-place (Ctrl+Shift+U)" },
-        { src: "guide-images/settings.jpg", caption: "Settings — configure engine ports, credentials, theme, Windows boot & PATH (Alt+7)" },
+        { src: "guide-images/settings.jpg", caption: "Settings — configure engine ports, login credentials, theme, density, Windows boot & PATH (Alt+7)" },
       ],
       steps: [
         "<strong>🔧 Repair Single Service (<kbd class=\"kbd\">Ctrl</kbd>+<kbd class=\"kbd\">Shift</kbd>+<kbd class=\"kbd\">R</kbd>):</strong> Checks and fixes only the chosen service's binaries, configs, data directory, and stale PID locks without touching other engines.",
         "<strong>🛠️ Repair All (<kbd class=\"kbd\">Ctrl</kbd>+<kbd class=\"kbd\">Shift</kbd>+<kbd class=\"kbd\">A</kbd>):</strong> Full-system diagnostics across all portable directories, <code>settings.json</code>, stale PIDs/orphaned processes, blocked ports (optional auto-reassign), SQL/UI caches, MS SQL LocalDB, and Windows <code>PATH</code> — keeping <code>data/</code> and <code>www/</code> safe.",
-        "<strong>⬆️ System Updater (<kbd class=\"kbd\">Ctrl</kbd>+<kbd class=\"kbd\">Shift</kbd>+<kbd class=\"kbd\">U</kbd>):</strong> Click <strong>↻ Check Online</strong> or <strong>🔄 Fetch Latest from GitHub</strong> to view recent commits and upgrade Darius DB binaries in-place with automatic restart.",
-        "<strong>Settings (<kbd class=\"kbd\">Alt</kbd>+<kbd class=\"kbd\">7</kbd>):</strong> Change engine ports, admin usernames/passwords, theme (System / Dark / Light), Windows startup, and close-to-tray behavior, then press <kbd class=\"kbd\">Ctrl</kbd>+<kbd class=\"kbd\">S</kbd> to save.",
+        "<strong>⬆️ System Updater (<kbd class=\"kbd\">Ctrl</kbd>+<kbd class=\"kbd\">Shift</kbd>+<kbd class=\"kbd\">U</kbd>):</strong> Click <strong>↻ Check Online</strong> or <strong>🔄 Fetch Latest from GitHub</strong> to sync from <code>dcquijano/Darius-DB-Lite-Version-With-Login</code> and upgrade Darius DB binaries in-place with automatic restart.",
+        "<strong>Settings (<kbd class=\"kbd\">Alt</kbd>+<kbd class=\"kbd\">7</kbd>):</strong> Change engine ports, database admin credentials, <strong>Login Credentials</strong> (username &amp; salted PBKDF2-SHA256 password), theme (System / Dark / Light), UI Density (Comfortable / Compact), Windows startup, and close-to-tray behavior, then press <kbd class=\"kbd\">Ctrl</kbd>+<kbd class=\"kbd\">S</kbd> to save.",
       ],
       tip: "If a port is already occupied by another program, open Settings to assign a free port (or enable Auto-reassign ports in Repair All).",
       actions: [
@@ -416,7 +441,7 @@
       ],
     },
     {
-      num: 9,
+      num: 10,
       id: "step-ide-cli",
       badge: "Developers",
       title: "Connect Visual Studio, VS Code & Developer CLI (darius)",
@@ -442,13 +467,13 @@
 
   const DEFAULT_PORTS = [
     { engine: "Apache Web Server (+ PHP)", port: "8080", user: "www/ (DocumentRoot)", notes: "Browse at http://localhost:8080/ · Supports Drag & Drop / Deploy .zip" },
-    { engine: "PHP (Standalone / Integrated)", port: "9000", user: "Integrated in Apache", notes: "Switch PHP 8.2 / 8.3 / 8.4 from Dashboard dropdown" },
-    { engine: "MariaDB", port: "3306", user: "root (blank password)", notes: "Shares standard port 3306 cleanly with MySQL toggle" },
-    { engine: "MySQL", port: "3306", user: "root (blank password)", notes: "Standard port 3306 for Laravel / PHP / Node / Prisma" },
-    { engine: "PostgreSQL", port: "5432", user: "postgres (blank)", notes: "Initializes data/postgresql-<major>/ & postgresql.conf on first start" },
+    { engine: "PHP (Standalone / Integrated)", port: "9000", user: "Integrated in Apache", notes: "Switch PHP 8.1 – 8.6 from Dashboard dropdown · Hardlinked etc/php/php.ini for CLI" },
+    { engine: "MariaDB", port: "3306", user: "root (blank password)", notes: "13.1.2 / 12.3.4 / 11.8.10 / 11.4.14 · Shares port 3306 cleanly with MySQL toggle" },
+    { engine: "MySQL", port: "3306", user: "root (blank password)", notes: "26.10.0 / 9.7.4 / 8.4.13 / 8.0.46 · Standard port 3306 for Laravel / PHP / Node / Prisma" },
+    { engine: "PostgreSQL", port: "5432", user: "postgres (blank)", notes: "19.0 / 18.7 / 17.12 / 16.16 · Initializes data/postgresql-<major>/ on first start" },
     { engine: "MS SQL Server / LocalDB", port: "1433", user: "Windows Auth", notes: "SQL Server 2025 / 2022 · Supports .bak restore & auto-sqlcmd" },
-    { engine: "Redis", port: "6379", user: "No auth by default", notes: "Logical DBs db0–db15 · Built-in key scanner & redis> CLI" },
-    { engine: "Mailpit (Email Catcher)", port: "8025 / 1025", user: "Web UI :8025 · SMTP :1025", notes: "Inspect local PHP / app emails at http://localhost:8025/" },
+    { engine: "Redis", port: "6379", user: "No auth by default", notes: "8.10.3 / 8.8.3 / 7.4.11 · Logical DBs db0–db15 · Built-in key scanner & redis> CLI" },
+    { engine: "Mailpit (Email Catcher)", port: "8025 / 1025", user: "Web UI :8025 · SMTP :1025", notes: "1.34.0 + Built-in lite · Inspect local PHP / app emails at http://localhost:8025/" },
   ];
 
   const CLI_GROUPS = [
@@ -496,6 +521,10 @@
   ];
 
   const TROUBLESHOOTING = [
+    {
+      title: "System Tray controls are greyed out / locked or forgot login password",
+      fix: "All System Tray actions (Start All, Stop All, individual engines, Terminal, Data Folder, Quit) stay locked until you sign in. Click 'Sign In to Darius DB...' in the tray and log in (default: dariusdb / admin). If you forgot a custom password, stop Darius DB and remove the \"auth\" block from settings.json to reset back to dariusdb / admin.",
+    },
     {
       title: "Port already used by another program",
       fix: "Another database server (XAMPP, WAMP, Docker, or Windows service) is listening on that port. Open Settings (Alt+7) to change the port, or run Repair All (Ctrl+Shift+A) with 'Auto-reassign blocked ports' checked.",

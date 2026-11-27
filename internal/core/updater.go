@@ -19,9 +19,8 @@ import (
 
 const (
 	defaultRepoOwner        = "dcquijano"
-	defaultReleasesRepoName = "Darius-DB-Lite-Releases"
-	defaultLegacyRepoName   = "Darius-DB-Lite-Version"
-	defaultDriveFolderURL   = "https://drive.google.com/drive/folders/1FVLCHqOfxmP9PbSx70jy_BfH2Yn1E_UG?usp=sharing"
+	defaultReleasesRepoName = "Darius-DB-Lite-Version-With-Login"
+	defaultReleasesPageURL  = "https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases"
 )
 
 type repoEndpoints struct {
@@ -51,7 +50,6 @@ func updaterRepoEndpoints(owner, repo string) repoEndpoints {
 func updaterCandidateRepos() []repoEndpoints {
 	return []repoEndpoints{
 		updaterRepoEndpoints(defaultRepoOwner, defaultReleasesRepoName),
-		updaterRepoEndpoints(defaultRepoOwner, defaultLegacyRepoName),
 	}
 }
 
@@ -250,10 +248,12 @@ func checkSystemUpdateForRepo(currentVersion, tok string, repo repoEndpoints) *S
 		Channel:        "Lite Version",
 		ReleasedAt:     "2026-11-27",
 		Author:         CLIAppAuthor,
-		InstallerURL:   defaultDriveFolderURL,
+		InstallerURL:   defaultReleasesPageURL,
 		RepoURL:        CLIAppRepo,
-		Announcement:   "Darius DB (Lite Version 0.1.6) — Refreshed UI design (glass sidebar & headers, gradient accents, polished cards, tables & modals), improved Light theme, Comfortable / Compact density, ER Database Diagrams, floating SQL tabs with autocomplete, Cloud Auto-Sync & 2:00 AM Auto-Backup, and 1-Click Repair All.",
+		Announcement:   "Darius DB (Lite Version 0.1.6) — Login & Logout security gate (default dariusdb / admin, PBKDF2-SHA256) with locked System Tray & backend action restrictions, updated portable engine catalog (Apache 2.4.71, PHP 8.6–8.1, MariaDB 13.1.2, MySQL 26.10.0/9.7.4, PostgreSQL 19.0, Mailpit 1.34.0), refreshed glass UI & Light theme, ER Database Diagrams, floating SQL tabs, Cloud Auto-Sync & 2:00 AM Auto-Backup, and 1-Click Repair All.",
 		Changelog: []string{
+			"Added Login credential gate (default dariusdb / admin with salted PBKDF2-SHA256 hashing), Logout controls (Dashboard, Sidebar & System Tray), Settings → Login Credentials management, and locked-state System Tray & backend action restrictions",
+			"Updated portable engine catalog & downloader URLs (Apache 2.4.71, PHP 8.6.0–8.1.34, MariaDB 13.1.2, MySQL 26.10.0/9.7.4/8.4.13, PostgreSQL 19.0, Mailpit 1.34.0) with reliable MySQL graceful shutdown and clickable backup/export folder toasts",
 			"Released Lite Version 0.1.6 with a refreshed design system across every view (glass sidebar & headers, gradient primary buttons, softer layered shadows, larger rounded cards & modals, refined tables, inputs & focus rings), a polished Light theme that also follows System default, and a new Comfortable / Compact UI density option in Settings → Appearance",
 		},
 		RecentCommits: []GitHubCommitInfo{},
@@ -491,7 +491,7 @@ func checkSystemUpdateForRepo(currentVersion, tok string, repo repoEndpoints) *S
 				)
 			} else {
 				info.FetchError = fmt.Sprintf(
-					"GitHub returned HTTP 404 for %s/%s. This happens when the GitHub repository is set to Private or not yet created. Fix: Create/publish Public releases repo %s/%s, OR save a GitHub Personal Access Token below.",
+					"GitHub returned HTTP 404 for %s/%s. This happens when the GitHub repository is set to Private or not yet published. Fix: make %s/%s Public on GitHub, OR save a GitHub Personal Access Token below.",
 					repo.owner, repo.repo, defaultRepoOwner, defaultReleasesRepoName,
 				)
 			}
@@ -663,7 +663,7 @@ func resolveGitHubReleaseDownloadURL(client *http.Client, rawURL, tok string) st
 func ApplySystemUpdateFromURL(p *Paths, downloadURL string, tokens ...string) (string, error) {
 	downloadURL = strings.TrimSpace(downloadURL)
 	if downloadURL == "" {
-		return "", errors.New("no direct download URL provided — download DariusDB-Setup.exe from GitHub/Google Drive or pick a local file")
+		return "", errors.New("no direct download URL provided — download DariusDB-Setup.exe from GitHub Releases or pick a local file")
 	}
 	var savedTok string
 	if p != nil {
@@ -739,7 +739,7 @@ func ApplySystemUpdateFromURL(p *Paths, downloadURL string, tokens ...string) (s
 		ct := strings.ToLower(resp.Header.Get("Content-Type"))
 		if strings.Contains(ct, "text/html") {
 			resp.Body.Close()
-			return "", errors.New("the URL points to a web page (e.g. Google Drive folder view) rather than a direct .exe/.zip binary — download the file first, then click 'Select Setup .exe / Portable .zip & Update Now'")
+			return "", errors.New("the URL points to a web page (e.g. a GitHub Releases web page) rather than a direct .exe/.zip binary — download the file first, then click 'Select Setup .exe / Portable .zip & Update Now'")
 		}
 
 		out, err := os.Create(dest)

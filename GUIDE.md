@@ -1,12 +1,13 @@
 # Darius DB (Lite Version 0.1.6) — Step-by-Step Installation & User Guide
 
-> **Application:** Darius DB (Lite Version 0.1.6)  
+> **Application:** Darius DB (Lite Version 0.1.6) — With Login  
 > **Version:** `Lite Version 0.1.6`  
 > **Created by:** Darius Cumpio  
 > **Created Date:** November 19, 2026  
 > **Year:** 2026  
-> **Repository:** [https://github.com/dcquijano/Darius-DB-Lite-Version](https://github.com/dcquijano/Darius-DB-Lite-Version)  
-> **Official Installer Download (Google Drive):** [https://drive.google.com/drive/folders/1FVLCHqOfxmP9PbSx70jy_BfH2Yn1E_UG?usp=sharing](https://drive.google.com/drive/folders/1FVLCHqOfxmP9PbSx70jy_BfH2Yn1E_UG?usp=sharing)  
+> **Repository:** [https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login](https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login)  
+> **Official Installer Download (GitHub Releases):** [https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases](https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases)  
+> **Default Login:** `dariusdb` / `admin` *(change anytime in Settings → Login Credentials)*  
 > **License:** MIT Open Source License
 
 ---
@@ -15,16 +16,17 @@
 
 1. [System Requirements](#1-system-requirements)
 2. [How to Install Darius DB (Step by Step)](#2-how-to-install-darius-db-step-by-step)
-   - [Option A: Using the Standalone Windows Installer (`DariusDB-Setup-0.1.6.exe`)](#option-a-using-the-standalone-windows-installer-dariusdb-setup-015exe)
+   - [Option A: Using the Standalone Windows Installer (`DariusDB-Setup-0.1.6.exe`)](#option-a-using-the-standalone-windows-installer-dariusdb-setup-016exe)
    - [Option B: 100% Portable (No Installation Required)](#option-b-100-portable-no-installation-required)
-3. [First-Time Setup & Daily Usage Guide](#3-first-time-setup--daily-usage-guide)
-4. [Keyboard Shortcuts Reference](#4-keyboard-shortcuts-reference)
-5. [Using the Launcher (`DariusDB-Launcher.exe`)](#5-using-the-launcher-dariusdb-launcherexe)
-6. [Developer CLI (`darius`) for Visual Studio, VS Code & Terminals](#6-developer-cli-darius-for-visual-studio-vs-code--terminals)
-7. [How to Uninstall Darius DB](#7-how-to-uninstall-darius-db)
-8. [How to Build from Source & Create Your Own Installer](#8-how-to-build-from-source--create-your-own-installer)
-9. [Troubleshooting](#9-troubleshooting)
-10. [Credits & Release Info](#10-credits--release-info)
+3. [Login, Logout & Locked-State Restrictions](#3-login-logout--locked-state-restrictions)
+4. [First-Time Setup & Daily Usage Guide](#4-first-time-setup--daily-usage-guide)
+5. [Keyboard Shortcuts Reference](#5-keyboard-shortcuts-reference)
+6. [Using the Launcher (`DariusDB-Launcher.exe`)](#6-using-the-launcher-dariusdb-launcherexe)
+7. [Developer CLI (`darius`) for Visual Studio, VS Code & Terminals](#7-developer-cli-darius-for-visual-studio-vs-code--terminals)
+8. [How to Uninstall Darius DB](#8-how-to-uninstall-darius-db)
+9. [How to Build from Source & Create Your Own Installer](#9-how-to-build-from-source--create-your-own-installer)
+10. [Troubleshooting](#10-troubleshooting)
+11. [Credits & Release Info](#11-credits--release-info)
 
 ---
 
@@ -43,7 +45,7 @@
 
 ### Option A: Using the Standalone Windows Installer (`DariusDB-Setup-0.1.6.exe`)
 
-1. Download **`DariusDB-Setup-0.1.6.exe`** from [**GitHub Releases**](https://github.com/dcquijano/Darius-DB-Lite-Version/releases) or the [**Official Google Drive Installer Folder**](https://drive.google.com/drive/folders/1FVLCHqOfxmP9PbSx70jy_BfH2Yn1E_UG?usp=sharing) (or run local build output `installer\DariusDB-Setup-0.1.6.exe` or `dist\DariusDB-Setup-0.1.6.exe`).
+1. Download **`DariusDB-Setup-0.1.6.exe`** from [**GitHub Releases**](https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases) (or run local build output `installer\DariusDB-Setup-0.1.6.exe` or `dist\DariusDB-Setup-0.1.6.exe`).
 2. In the **Darius DB (Lite Version 0.1.6) Setup Wizard**:
    - Accept the MIT License Agreement and click **Next >**.
    - Keep the recommended destination folder **`C:\DariusDB`** (or click **Browse...** to choose another folder) and select your shortcut/PATH/startup options.
@@ -53,8 +55,8 @@
    - Creates `www/`, `backups/`, `bin/`, `data/`, `etc/`, `logs/`, and `tmp/`.
    - Creates Desktop & Start Menu shortcuts (**Darius DB**, **Darius DB Terminal**, **Update Darius DB**, **Repair Darius DB**, **Uninstall Darius DB**).
    - Registers **Darius DB (Lite Version 0.1.6)** in **Windows Settings → Apps → Installed Apps** and adds `darius` CLI to your Windows `PATH`.
-   - **Upgrade, Double-Install Protection & Repair Mode:** If an older version (e.g. `0.1.5`) is installed, running `DariusDB-Setup-0.1.6.exe` offers a 1-click **in-place upgrade** (keeping all databases in `data/`, backups in `backups/`, and websites in `www/` untouched). If the same version is already installed, it blocks duplicate installation and offers **Repair Mode**.
-4. Click **Finish** to launch **Darius DB (Lite Version 0.1.6)** immediately.
+   - **Upgrade, Double-Install Protection & Repair Mode:** If an older version (e.g. `0.1.5`) is installed, running `DariusDB-Setup-0.1.6.exe` offers a 1-click **in-place upgrade** (keeping all databases in `data/`, backups in `backups/`, websites in `www/`, and login credentials in `settings.json` untouched). If the same version is already installed, it blocks duplicate installation and offers **Repair Mode**.
+4. Click **Finish** to launch **Darius DB (Lite Version 0.1.6)** immediately, then sign in on the Login Gate (`dariusdb` / `admin`).
 
 > **Silent / Automated CLI install or repair:**
 > ```powershell
@@ -66,23 +68,55 @@
 
 ### Option B: 100% Portable (No Installation Required)
 
-1. Download **`DariusDB-0.1.6-portable-windows-amd64.zip`** from [**GitHub Releases**](https://github.com/dcquijano/Darius-DB-Lite-Version/releases) or [**Google Drive**](https://drive.google.com/drive/folders/1FVLCHqOfxmP9PbSx70jy_BfH2Yn1E_UG?usp=sharing), and extract it to any folder (e.g. `D:\Tools\DariusDB\` or a USB drive).
+1. Download **`DariusDB-0.1.6-portable-windows-amd64.zip`** from [**GitHub Releases**](https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases), and extract it to any folder (e.g. `D:\Tools\DariusDB\` or a USB drive).
 2. Double-click **`DariusDB-Launcher.exe`** (or **`DariusDB.exe`** directly).
 3. Darius DB automatically creates `www/`, `backups/`, `bin/`, `data/`, `etc/`, `logs/`, `tmp/`, and `settings.json` right beside itself.
-4. To move Darius DB to another PC or drive later: stop all services (`F9`), then simply copy or move the whole folder!
+4. Sign in with **`dariusdb`** / **`admin`** (change your password anytime in **Settings → Login Credentials**).
+5. To move Darius DB to another PC or drive later: stop all services (`F9`), then simply copy or move the whole folder!
 
 ---
 
-## 3. First-Time Setup & Daily Usage Guide
+## 3. Login, Logout & Locked-State Restrictions
 
-> **Built-in In-App Guide:** Inside Darius DB, open **Guide & Help** in the left sidebar (or press **`Alt + 8`**) for an interactive quick-start checklist, collapsible step-by-step walkthroughs, copyable CLI commands, and a searchable shortcuts reference. Press **`F1`**, **`Ctrl + /`**, or **`?`** anytime for the quick Keyboard Shortcuts popup.
+Darius DB includes a built-in authentication gate so unauthorized users on a shared or unlocked Windows machine cannot start/stop services, browse databases, edit configs, or exit the stack from the System Tray.
+
+### Signing In (Default Credentials)
+- On launch, Darius DB opens to the **Login Gate** before exposing the Dashboard.
+- **Default Username:** `dariusdb`
+- **Default Password:** `admin`
+- Click **Sign In to Dashboard** (or press `Enter`). You can also click **Hide to Tray** to minimize while locked, or **Quit** on the login card.
+
+### Changing Username & Password
+1. Sign in and open **Settings** (`Alt + 7`) → **Login Credentials**.
+2. Enter your **Current Password**, set your new **Username** and/or **New Password** (minimum 4 characters) + **Confirm New Password**, and click **Update Credentials**.
+3. Passwords are stored locally in `settings.json` using salted **PBKDF2-SHA256** (`100,000` iterations) — plaintext passwords are never saved to disk.
+
+### Logging Out & Locking Darius DB
+You can sign out and lock Darius DB at any time from three places:
+- **Dashboard Top Bar:** click **🔒 Logout** (top-right).
+- **Left Sidebar Footer:** click **Logout** (shows the currently signed-in username).
+- **Windows System Tray:** right-click the tray icon → **Logout (Lock Darius DB)**.
+
+### What Is Restricted While Locked
+When signed out (or before first sign-in):
+- **System Tray Tooltip:** displays `Darius DB (Lite Version 0.1.6) — Locked (Sign in required)`.
+- **System Tray Menu:** displays **`🔒 Locked — Login & password required`** and disables **Start All**, **Stop All**, every individual engine **Start / Stop** action, **Open Built-in Terminal**, **Open Data Folder**, and **Quit Darius DB**. Only **`Sign In to Darius DB (Lite Version 0.1.6)...`** remains enabled.
+- **Backend IPC Protection:** Protected backend operations (`Start`, `Stop`, `Restart`, `StartAll`, `StopAll`, `SetActive`, `Uninstall`, `Install`, `InstallFromZip`, `AddCatalogEntry`, `SaveSettings`, `SetAutoRunConfig`, `SaveConfig`, `OpenConfigExternal`, `ClearLog`, `TerminalExec`, `TerminalSetMode`, `OpenTerminal`, `OpenFolder`, `OpenPath`, `RegisterCLIInPath`, `Repair`, `RepairSystem`, `DeployWebsiteDialog`, `SaveGitHubToken`, and System Update actions) reject unauthenticated calls with `authentication required — please sign in first`.
+
+> **Forgot a custom password?** Stop Darius DB, open `settings.json` inside your Darius DB folder, delete the `"auth": { ... }` object, save, and restart Darius DB — login resets safely to `dariusdb` / `admin` without touching your databases.
+
+---
+
+## 4. First-Time Setup & Daily Usage Guide
+
+> **Built-in In-App Guide:** Inside Darius DB, open **Guide & Help** in the left sidebar (or press **`Alt + 8`**) for an interactive quick-start checklist, collapsible 10-step visual walkthroughs (including Login/Logout/Tray restrictions), copyable CLI commands, and a searchable shortcuts reference. Press **`F1`**, **`Ctrl + /`**, or **`?`** anytime for the quick Keyboard Shortcuts popup.
 
 ### Step 1: Download Your Database & Web Engines
 
-1. Open Darius DB and click **Versions** in the left sidebar (or press **`Alt + 4`** / click **Install Engines** on the welcome banner).
+1. Open Darius DB, sign in, and click **Versions** in the left sidebar (or press **`Alt + 4`** / click **Install Engines** on the welcome banner).
 2. Select an engine tab at the top: **Apache**, **PHP**, **MariaDB**, **MySQL**, **PostgreSQL**, **MS SQL Server**, **Redis**, or **Mailpit**.
 3. Click **↻ Check Newest Versions** (**`Alt + R`**) to discover the latest upstream releases.
-4. Click **Download** next to the version you want (e.g., MariaDB `13.0.2` / `12.3.4` LTS, MySQL `9.7.2` / `8.4.11` LTS, PostgreSQL `18.7` / `17.12`, MS SQL Server 2025 `17.0.1000.7`, Redis `8.10.3`, PHP `8.4`/`8.3`/`8.2`, or Mailpit).
+4. Click **Download** next to the version you want (e.g., Apache `2.4.71`, PHP `8.6.0` / `8.5.13` / `8.4.28` / `8.3.37` / `8.2.36` / `8.1.34`, MariaDB `13.1.2` / `12.3.4` LTS / `11.8.10` LTS / `11.4.14` LTS, MySQL `26.10.0` / `9.7.4` LTS / `8.4.13` LTS / `8.0.46` LTS, PostgreSQL `19.0` / `18.7` / `17.12`, MS SQL Server 2025 `17.0.1000.7`, Redis `8.10.3`, or Mailpit `1.34.0`).
    - Prefer an offline archive? Click **Import .zip** (**`Alt + I`**) and select any official Windows portable `.zip` you already downloaded.
 5. Wait for the progress bar to finish downloading and extracting into `bin/<engine>/`.
 
@@ -91,7 +125,7 @@
 1. Return to the **Dashboard** tab (**`Alt + 1`**).
 2. Click **Start All** (**`F8`**, **`Ctrl + Shift + S`**, or **`Alt + Shift + S`**) to start all enabled engines at once, or click **Start** on an individual engine row. Press **`F9`**, **`Ctrl + Shift + X`**, or **`Alt + Shift + X`** for **Stop All** (use **`F8`** / **`F9`** / **`Alt + Shift + X`** if Windows or Edge intercepts `Ctrl + Shift + X`).
 3. Use the **Auto-Run Bar** at the top of Dashboard to choose which engines auto-start when Darius DB opens (or pick quick presets like *MySQL + Apache* or *Match Running*).
-4. **Host local websites & PHP apps (`www/`):** Start **Apache** (`:8080`, integrated with PHP 8.x), place files in `www/` or click **Deploy .zip**, and open `http://localhost:8080/`. Start **Mailpit** (`:8025` Web UI / `:1025` SMTP) to inspect local outgoing emails. Darius DB also automatically hardlinks `etc/php/php.ini` into each `bin/php/<ver>/php.ini`, so running `php artisan serve`, `php artisan tinker`, or `php -m` from any CLI automatically loads `PDO`, `pdo_mysql`, `mysqli`, `gd`, `mbstring`, `openssl`, `curl`, `intl`, `fileinfo`, `zip`, and `Zend OPcache` without altering global `PHPRC`.
+4. **Host local websites & PHP apps (`www/`):** Start **Apache** (`:8080`, integrated with PHP `8.1`–`8.6`), place files in `www/` or click **Deploy .zip**, and open `http://localhost:8080/`. Start **Mailpit** (`:8025` Web UI / `:1025` SMTP) to inspect local outgoing emails. Darius DB also automatically hardlinks `etc/php/php.ini` into each `bin/php/<ver>/php.ini`, so running `php artisan serve`, `php artisan tinker`, or `php -m` from any CLI automatically loads `PDO`, `pdo_mysql`, `mysqli`, `gd`, `mbstring`, `openssl`, `curl`, `intl`, `fileinfo`, `zip`, and `Zend OPcache` without altering global `PHPRC`.
 5. On the very first start, Darius DB automatically generates clean default config files (`etc/*`) and initializes each engine's `data/` folder. Once running, the status dot turns green and displays the active **port** and **PID**.
 
 ### Step 3: Browse Databases, ER Diagrams, Floating SQL Tabs, Row CRUD & Redis
@@ -129,14 +163,14 @@
 
 ### Step 6: Switch Between Multiple Engine Versions
 
-1. Download two or more versions of an engine in **Versions** (for example, MariaDB `11.4.14` and `10.11.20`, or PostgreSQL `18.7` and `16.16`).
+1. Download two or more versions of an engine in **Versions** (for example, MariaDB `13.1.2` and `11.4.14`, MySQL `26.10.0` and `8.4.13`, or PostgreSQL `19.0` and `18.7`).
 2. Switch the active version directly from the dropdown on the **Dashboard** card (or click **Use Version** in **Versions**).
 3. If the service is running, Darius DB automatically stops the old version and starts the new one.
-4. Each major version keeps its own data directory (`data/mariadb-11.4`, `data/postgresql-17`, etc.) so switching versions never corrupts your data.
+4. Each major version keeps its own data directory (`data/mariadb-13.1`, `data/postgresql-19`, etc.) so switching versions never corrupts your data.
 
-### Step 7: Edit Configs, View Logs & Change Ports
+### Step 7: Edit Configs, View Logs, Credentials & Change Ports
 
-- **Change ports or admin credentials:** Open **Settings** (**`Alt + 7`**), edit the Port / Admin User / Password table, and press **`Ctrl + S`** (or click **Save Settings**). Restart the service for the new port to take effect.
+- **Change ports, database users, or Login Credentials:** Open **Settings** (**`Alt + 7`**), edit the Port / Admin User / Password table or update your Darius DB **Login Credentials** (salted PBKDF2-SHA256), and press **`Ctrl + S`** (or click **Save Settings** / **Update Credentials**). Restart the service for the new port to take effect.
 - **Theme & UI Density:** In **Settings → Appearance**, pick **Theme** (*System default*, *Dark*, or *Light*) and **UI Density** (*Comfortable* or *Compact* IDE-style spacing). Both preview instantly; click **Save Settings** to keep them.
 - **Edit raw config files (`httpd.conf`, `my.ini`, `postgresql.conf`, `mssql.conf`, `redis.conf`):** Open **Config & Logs** (**`Alt + 5`**) → **Config File**, make edits, and press **`Ctrl + S`** to save or **`Ctrl + Shift + Enter`** to **Save & Restart**. Click **Notepad** if you prefer editing externally.
 - **View logs:** Press **`Alt + L`** (or click **Service Log**) in **Config & Logs** (auto-refreshes every 2 seconds).
@@ -152,12 +186,12 @@ Click **Terminal** in the sidebar (or press **`Alt + 6`** / **`Ctrl + \``**, or 
 
 - **🔧 Repair Service (`Ctrl + Shift + R`):** Diagnoses and repairs a single engine (folders, configs, stale PID locks) while keeping `data/` safe.
 - **🛠️ Repair All (`Ctrl + Shift + A`):** Full-system diagnostics across folders, `settings.json`, stale PIDs/orphans, blocked ports, SQL/UI caches, LocalDB, and Windows `PATH`.
-- **⬆️ System Updater (`Ctrl + Shift + U`):** Checks GitHub releases/commits and upgrades Darius DB in-place while keeping `data/` and `www/` untouched.
-- **System Tray & Auto-Start:** Clicking **`×`** (or pressing **`Ctrl + Shift + H`**) hides Darius DB quietly into the **Windows System Tray** (when *Close window to tray* is enabled in Settings). Left-click the tray icon to restore; right-click for quick actions. Enable **Run on Windows boot** and **Auto-start enabled services** in **Settings** for a hands-free workflow.
+- **⬆️ System Updater (`Ctrl + Shift + U`):** Checks GitHub releases/commits on `dcquijano/Darius-DB-Lite-Version-With-Login` and upgrades Darius DB in-place while keeping `data/`, `www/`, and `settings.json` untouched.
+- **System Tray, Lock & Auto-Start:** Clicking **`×`** (or pressing **`Ctrl + Shift + H`**) hides Darius DB quietly into the **Windows System Tray** (when *Close window to tray* is enabled in Settings). Left-click the tray icon to restore; right-click for quick actions (or **Logout (Lock Darius DB)** to disable all tray actions until you sign in again). Enable **Run on Windows boot** and **Auto-start enabled services** in **Settings** for a hands-free workflow.
 
 ---
 
-## 4. Keyboard Shortcuts Reference
+## 5. Keyboard Shortcuts Reference
 
 Press **`F1`**, **`Ctrl + /`**, or **`?`** (outside text inputs) anywhere inside Darius DB to open the searchable **Keyboard Shortcuts** popup.
 
@@ -222,7 +256,7 @@ Press **`F1`**, **`Ctrl + /`**, or **`?`** (outside text inputs) anywhere inside
 
 ---
 
-## 5. Using the Launcher (`DariusDB-Launcher.exe`)
+## 6. Using the Launcher (`DariusDB-Launcher.exe`)
 
 `DariusDB-Launcher.exe` is a tiny (~2 MB) native helper placed beside `DariusDB.exe`.
 
@@ -237,7 +271,7 @@ Press **`F1`**, **`Ctrl + /`**, or **`?`** (outside text inputs) anywhere inside
 
 ---
 
-## 6. Developer CLI (`darius`) for Visual Studio, VS Code & Terminals
+## 7. Developer CLI (`darius`) for Visual Studio, VS Code & Terminals
 
 `darius.exe` is installed automatically into `C:\DariusDB` and registered in your Windows User `PATH` (or click **Add CLI & DB Tools to Windows PATH** in **Settings**).
 
@@ -290,7 +324,7 @@ darius gui
 
 ---
 
-## 7. How to Uninstall Darius DB
+## 8. How to Uninstall Darius DB
 
 ### Method 1: Windows Settings (Recommended)
 
@@ -323,7 +357,7 @@ If you used the portable folder without running an installer:
 
 ---
 
-## 8. How to Build from Source & Create Your Own Installer
+## 9. How to Build from Source & Create Your Own Installer
 
 ### Prerequisites
 
@@ -371,12 +405,14 @@ If you already built `build\bin\*.exe` and want to compile just the Inno Setup `
 
 Pushing a version tag (for example `git tag v0.1.6 && git push origin v0.1.6`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which automatically runs tests, builds all binaries (including `DariusDB-Setup-*.exe`, `DariusDB-Launcher.exe`, `DariusDB-Uninstall.exe`, `DariusDB-Updater.exe`, and the portable ZIP), and publishes a **GitHub Release** with all assets attached.
 
-> **Important for In-App & Standalone Updates:** Ensure `dcquijano/Darius-DB-Lite-Version` is **Public** on GitHub so every user's **System Updater** and `DariusDB-Updater.exe` can fetch `version.json` and download release assets automatically. If you keep the repository **Private**, paste a GitHub Personal Access Token (`Contents: Read-only`) inside **System Updater → 🔐 GitHub Token** (or in `DariusDB-Updater.exe`).
+> **Important for In-App & Standalone Updates:** Ensure `dcquijano/Darius-DB-Lite-Version-With-Login` is **Public** on GitHub so every user's **System Updater** and `DariusDB-Updater.exe` can fetch `version.json` and download release assets automatically. If you keep the repository **Private**, paste a GitHub Personal Access Token (`Contents: Read-only`) inside **System Updater → 🔐 GitHub Token** (or in `DariusDB-Updater.exe`).
 
 ---
 
-## 9. Troubleshooting
+## 10. Troubleshooting
 
+- **System Tray items are greyed out / locked** — Darius DB restricts all System Tray service controls, Terminal, Data Folder, and Quit until you sign in. Click **`Sign In to Darius DB (Lite Version 0.1.6)...`** in the tray and enter your credentials (default: `dariusdb` / `admin`).
+- **Forgot custom login password** — Stop Darius DB, open `settings.json` in your Darius DB folder, remove the `"auth"` JSON object, save, and relaunch Darius DB to reset credentials back to `dariusdb` / `admin`.
 - **"Port XXXX is already used by another program"** — Another local database server, container, or Windows service is already listening on that port. Open **Settings**, assign a different port (e.g. `3307` or `5433`), save, and start again.
 - **PostgreSQL `postgresql.conf` not found yet** — PostgreSQL creates `postgresql.conf` inside `data/postgresql-<major>/` during its first start (`initdb`). Start PostgreSQL once, then edit it in **Config & Logs**.
 - **PowerShell says running scripts is disabled** — Run the native `.exe` installer **`DariusDB-Setup-0.1.6.exe`** instead of `.ps1` scripts.
@@ -384,15 +420,16 @@ Pushing a version tag (for example `git tag v0.1.6 && git push origin v0.1.6`) t
 
 ---
 
-## 10. Credits & Release Info
+## 11. Credits & Release Info
 
 | Field | Details |
 |---|---|
-| **Project Name** | Darius DB (Lite Version 0.1.6) |
+| **Project Name** | Darius DB (Lite Version 0.1.6) — With Login |
 | **Version** | `Lite Version 0.1.6` |
 | **Creator / Author** | **Darius Cumpio** |
 | **Built By** | Darius Cumpio |
 | **Created Date** | November 19, 2026 |
 | **Year** | 2026 |
-| **Repository** | [https://github.com/dcquijano/Darius-DB-Lite-Version](https://github.com/dcquijano/Darius-DB-Lite-Version) |
+| **Repository** | [https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login](https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login) |
+| **Releases & Installer** | [https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases](https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases) |
 | **License** | MIT License (`Copyright (c) 2026 Darius Cumpio`) |

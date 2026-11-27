@@ -27,8 +27,8 @@ const (
 	AppCreated      = "November 19, 2026"
 	AppYear         = 2026
 	AppLicense      = "MIT"
-	AppRepo         = "https://github.com/dcquijano/Darius-DB-Lite-Version"
-	AppInstallerURL = "https://drive.google.com/drive/folders/1FVLCHqOfxmP9PbSx70jy_BfH2Yn1E_UG?usp=sharing"
+	AppRepo         = "https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login"
+	AppInstallerURL = "https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases"
 )
 
 type AppInfo struct {
@@ -225,7 +225,7 @@ func (a *App) buildTrayMenu() []tray.MenuItem {
 	}
 	if !authed {
 		items = append(items,
-			tray.MenuItem{Label: "🔒 Locked — Login & password required", Disabled: true},
+			tray.MenuItem{Label: "🔒 Locked — Login && password required", Disabled: true},
 			tray.MenuItem{Separator: true},
 		)
 	}
@@ -526,6 +526,9 @@ func (a *App) ReadConfig(engine string) (*ConfigFileResult, error) {
 }
 
 func (a *App) SaveConfig(engine, content string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	path, err := a.configPathFor(engine)
 	if err != nil {
 		return err
@@ -544,6 +547,9 @@ func (a *App) SaveConfig(engine, content string) error {
 }
 
 func (a *App) OpenConfigExternal(engine string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	path, err := a.configPathFor(engine)
 	if err != nil {
 		return err
@@ -555,16 +561,27 @@ func (a *App) OpenConfigExternal(engine string) error {
 }
 
 func (a *App) ReadLog(engine string) string { return a.mgr.ReadLog(engine, 64*1024) }
-func (a *App) ClearLog(engine string) error { return a.mgr.ClearLog(engine) }
+func (a *App) ClearLog(engine string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
+	return a.mgr.ClearLog(engine)
+}
 
 // ---------------------------------------------------------------- Built-in Terminal
 
 func (a *App) TerminalState() core.TerminalState { return a.term.State() }
 func (a *App) TerminalBanner() string            { return a.term.Banner() }
 func (a *App) TerminalSetMode(mode string) (*core.TerminalExecResult, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	return a.term.SetMode(mode)
 }
 func (a *App) TerminalExec(line string) (*core.TerminalExecResult, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	return a.term.Exec(line)
 }
 func (a *App) TerminalCancel() { a.term.Cancel() }
@@ -609,10 +626,16 @@ func (a *App) OpenFolder(kind string) error {
 
 // OpenPath opens Windows Explorer pointing at a file (selected) or folder.
 func (a *App) OpenPath(path string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	return core.RevealPath(path)
 }
 
 func (a *App) OpenTerminal() error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	s := a.settings.Get()
 	env := map[string]string{
 		"DARIUSDB_HOME": a.paths.Root,
@@ -808,6 +831,9 @@ func (a *App) IDESnippet(engine, dbName string) (string, error) {
 }
 
 func (a *App) RegisterCLIInPath() error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	dirs := append([]string{a.paths.Root}, a.mgr.ClientPaths()...)
 	return core.UpdateUserPath(dirs, true)
 }
@@ -989,6 +1015,9 @@ func (a *App) SaveSettings(s core.Settings) error {
 // SetAutoRunConfig updates whether Darius DB auto-starts enabled services on launch
 // and which individual engines are included in Auto Run & Start All.
 func (a *App) SetAutoRunConfig(autoStartServices bool, enabledEngines map[string]bool) (core.Settings, error) {
+	if err := a.requireAuth(); err != nil {
+		return core.Settings{}, err
+	}
 	err := a.settings.Update(func(s *core.Settings) {
 		s.AutoStartServices = autoStartServices
 		for id, on := range enabledEngines {
@@ -1767,6 +1796,9 @@ func (a *App) RepairSystem(opts core.RepairOptions) (*core.RepairReport, error) 
 }
 
 func (a *App) DeployWebsiteDialog() (string, error) {
+	if err := a.requireAuth(); err != nil {
+		return "", err
+	}
 	if a.ctx == nil {
 		return "", errors.New("window not ready")
 	}
@@ -1802,6 +1834,9 @@ func (a *App) SyncFromGitHub() (*core.SystemUpdateInfo, error) {
 }
 
 func (a *App) SaveGitHubToken(token string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	return a.settings.Update(func(s *core.Settings) {
 		s.GitHubToken = strings.TrimSpace(token)
 	})
@@ -1812,10 +1847,16 @@ func (a *App) HasGitHubToken() bool {
 }
 
 func (a *App) LaunchUpdaterTool() error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	return core.LaunchStandaloneUpdater(a.paths)
 }
 
 func (a *App) ApplySystemUpdateAuto(primaryURL, fallbackURL string) (string, error) {
+	if err := a.requireAuth(); err != nil {
+		return "", err
+	}
 	_ = a.settings.Update(func(s *core.Settings) { s.AutoStartServices = false })
 	_ = a.mgr.StopAll()
 	msg, err := core.ApplySystemUpdateWithFallback(a.paths, primaryURL, fallbackURL, a.settings.Get().GitHubToken)
@@ -1830,6 +1871,9 @@ func (a *App) ApplySystemUpdateAuto(primaryURL, fallbackURL string) (string, err
 }
 
 func (a *App) ApplySystemUpdateFromURL(downloadURL string) (string, error) {
+	if err := a.requireAuth(); err != nil {
+		return "", err
+	}
 	_ = a.settings.Update(func(s *core.Settings) { s.AutoStartServices = false })
 	_ = a.mgr.StopAll()
 	msg, err := core.ApplySystemUpdateFromURL(a.paths, downloadURL, a.settings.Get().GitHubToken)
@@ -1844,6 +1888,9 @@ func (a *App) ApplySystemUpdateFromURL(downloadURL string) (string, error) {
 }
 
 func (a *App) ApplySystemUpdateFromFileDialog() (string, error) {
+	if err := a.requireAuth(); err != nil {
+		return "", err
+	}
 	if a.ctx == nil {
 		return "", errors.New("window not ready")
 	}

@@ -1,4 +1,4 @@
-i#
+<#
 .SYNOPSIS
 Darius DB (Lite Version 0.1.6) System Updater script for Windows.
 Upgrades an existing installation (e.g. v0.1.5 -> v0.1.6) in-place while keeping data/, www/, and etc/ safe.
@@ -65,7 +65,7 @@ if (-not $SetupFile) {
     if ($Token) { $headers["Authorization"] = "Bearer $Token" }
 
     Write-Host "Checking GitHub for latest Darius DB release..." -ForegroundColor Cyan
-    $repoCandidates = @("dcquijano/Darius-DB-Lite-Releases", "dcquijano/Darius-DB-Lite-Version")
+    $repoCandidates = @("dcquijano/Darius-DB-Lite-Version-With-Login")
     $verInfo = $null
     $activeRepo = $repoCandidates[0]
     $lastErrMsg = ""
@@ -90,7 +90,7 @@ if (-not $SetupFile) {
     }
     if (-not $verInfo) {
         Write-Host "ERROR: Could not fetch version.json from GitHub ($lastErrMsg)." -ForegroundColor Red
-        Write-Host "Ensure public releases repo dcquijano/Darius-DB-Lite-Releases exists, or pass -Token <GITHUB_PAT>." -ForegroundColor Yellow
+        Write-Host "Ensure repo dcquijano/Darius-DB-Lite-Version-With-Login is public, or pass -Token <GITHUB_PAT>." -ForegroundColor Yellow
         exit 1
     }
 

@@ -1,7 +1,8 @@
 # Darius DB (Lite Version 0.1.6) — Installer & Setup Guide
 
-Step-by-step instructions for installing, updating, repairing, uninstalling, and building **Darius DB** from this `installer/` folder.
+Step-by-step instructions for installing, signing in, updating, repairing, uninstalling, and building **Darius DB (With Login)** from this `installer/` folder.
 
+> **Repository:** [https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login](https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login) · **Releases:** [GitHub Releases](https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases)  
 > **Back to Main Docs:** [`README.md`](../README.md) · **Full User Manual:** [`GUIDE.md`](../GUIDE.md)
 
 ---
@@ -12,12 +13,16 @@ Use **`DariusDB-Setup-0.1.6.exe`** right inside this folder (no admin rights req
 
 1. **Double-click `DariusDB-Setup-0.1.6.exe`**.
    - *(If Windows SmartScreen appears on an unsigned open-source build, click **More info → Run anyway**.)*
-   - *(If Darius DB is already installed, Setup offers automatic **Upgrade** or **Repair Mode** while keeping `data/`, `www/`, `backups/`, and `etc/` untouched.)*
+   - *(If Darius DB is already installed, Setup offers automatic **Upgrade** or **Repair Mode** while keeping `data/`, `www/`, `backups/`, `etc/`, and `settings.json` untouched.)*
 2. **Accept License & Choose Destination:** Accept the MIT License, keep the default **`C:\DariusDB`** folder (or click **Browse...** to choose another directory), and pick optional **Desktop shortcut** / **Start with Windows** checkboxes.
 3. **Click Install:** Setup extracts `DariusDB.exe`, `DariusDB-Launcher.exe`, `DariusDB-Repair.exe`, `DariusDB-Updater.exe`, `DariusDB-Uninstall.exe`, `darius.exe`, docs, and folders (`www/`, `bin/`, `data/`, `etc/`, `logs/`, `tmp/`), creates Start Menu shortcuts, and adds `darius` to Windows `PATH`.
 4. **Click Finish** to launch **Darius DB (Lite Version 0.1.6)** immediately.
-5. **First-Run Inside Darius DB:**
-   - Open **Versions** (`Alt+4`) to download **Apache, PHP (8.2/8.3/8.4), MariaDB, MySQL, PostgreSQL, Redis, or Mailpit** *(built-in Apache, Mailpit, and MS SQL Server work immediately)*.
+5. **Sign In & Security (Login / Logout / Tray Restrictions):**
+   - On launch, sign in on the **Login Gate** using default credentials **`dariusdb`** / **`admin`**.
+   - Change them anytime in **Settings (`Alt+7`) → Login Credentials** *(stored locally as salted PBKDF2-SHA256 hashes in `settings.json`)*.
+   - Click **🔒 Logout** (Dashboard header, sidebar footer, or System Tray) to lock the app. While locked, System Tray controls (**Start All / Stop All**, per-service toggles, **Built-in Terminal**, **Data Folder**, and **Quit**) and protected backend actions stay disabled until you sign in again.
+6. **First-Run Inside Darius DB:**
+   - Open **Versions** (`Alt+4`) to download **Apache (`2.4.71`), PHP (`8.1`–`8.6`), MariaDB (`13.1.2`), MySQL (`26.10.0`/`9.7.4`/`8.4.13`), PostgreSQL (`19.0`/`18.7`), Redis (`8.10.3`), or Mailpit (`1.34.0`)** *(built-in Apache, Mailpit, and MS SQL Server work immediately)*.
    - Press **`F8`** (**Start All**) on **Dashboard** (`Alt+1`).
    - Open **Database** (`Alt+2`) to browse tables, run SQL with **`Tab`** autocomplete, pop out tabs, or **right-click any database → New Database Diagram**.
 

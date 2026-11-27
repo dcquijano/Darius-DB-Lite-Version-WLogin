@@ -138,20 +138,17 @@ try {
 
     $channel      = if ($existing -and $existing.channel) { [string]$existing.channel } else { "Lite Version" }
     $author       = if ($existing -and $existing.author) { [string]$existing.author } else { "Darius Cumpio" }
-    $installerUrl = if ($existing -and $existing.installerUrl) { [string]$existing.installerUrl } else { "https://drive.google.com/drive/folders/1FVLCHqOfxmP9PbSx70jy_BfH2Yn1E_UG?usp=sharing" }
     if (-not $RepoSlug -and $env:DARIUSDB_RELEASES_REPO) {
         $RepoSlug = $env:DARIUSDB_RELEASES_REPO.Trim()
     }
     if ($RepoSlug) {
         $slugClean = $RepoSlug.Trim().Trim('/')
         $repoUrl = "https://github.com/$slugClean"
-    } elseif ($existing -and $existing.repoUrl) {
-        $repoUrl = ([string]$existing.repoUrl).Trim().TrimEnd('/')
-        $slugClean = ($repoUrl -replace '^https?://github\.com/', '').Trim('/')
     } else {
-        $slugClean = "dcquijano/Darius-DB-Lite-Releases"
+        $slugClean = "dcquijano/Darius-DB-Lite-Version-With-Login"
         $repoUrl = "https://github.com/$slugClean"
     }
+    $installerUrl = "$repoUrl/releases"
 
     $payload = [ordered]@{
         name             = "Darius DB ($channel $Version)"

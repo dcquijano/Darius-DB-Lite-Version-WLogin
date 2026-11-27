@@ -1,19 +1,20 @@
 {
   "name": "Darius DB (Lite Version 0.1.6)",
   "version": "0.1.6",
-  "build": "202611271441",
+  "build": "202611271558",
   "channel": "Lite Version",
   "releasedAt": "2026-11-27",
   "author": "Darius Cumpio",
-  "latestCommit": "9ea52f6",
+  "latestCommit": "4d3687c",
   "generatedFromGit": true,
-  "installerUrl": "https://drive.google.com/drive/folders/1FVLCHqOfxmP9PbSx70jy_BfH2Yn1E_UG?usp=sharing",
-  "directSetupUrl": "https://github.com/dcquijano/Darius-DB-Lite-Version/releases/download/v0.1.6/DariusDB-Setup-0.1.6.exe",
-  "directZipUrl": "https://github.com/dcquijano/Darius-DB-Lite-Version/releases/download/v0.1.6/DariusDB-0.1.6-portable-windows-amd64.zip",
-  "fallbackSetupUrl": "https://raw.githubusercontent.com/dcquijano/Darius-DB-Lite-Version/main/installer/DariusDB-Setup-0.1.6.exe",
-  "repoUrl": "https://github.com/dcquijano/Darius-DB-Lite-Version",
-  "announcement": "Darius DB (Lite Version 0.1.6) — Latest updates: Add login credential gate (default dariusdb/admin), logout buttons, and credential settings; Fix broken engine download URLs, catalog refresh, and MySQL graceful shutdown; Make saved backup and export toasts clickable to open folder in Explorer.",
+  "installerUrl": "https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases",
+  "directSetupUrl": "https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases/download/v0.1.6/DariusDB-Setup-0.1.6.exe",
+  "directZipUrl": "https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases/download/v0.1.6/DariusDB-0.1.6-portable-windows-amd64.zip",
+  "fallbackSetupUrl": "https://raw.githubusercontent.com/dcquijano/Darius-DB-Lite-Version-With-Login/main/installer/DariusDB-Setup-0.1.6.exe",
+  "repoUrl": "https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login",
+  "announcement": "Darius DB (Lite Version 0.1.6) — Latest updates: Require login before enabling system tray service controls and backend actions; Add login credential gate (default dariusdb/admin), logout buttons, and credential settings; Fix broken engine download URLs, catalog refresh, and MySQL graceful shutdown.",
   "changelog": [
+    "[4d3687c] Require login before enabling system tray service controls and backend actions (2026-11-27)",
     "[9ea52f6] Add login credential gate (default dariusdb/admin), logout buttons, and credential settings (2026-11-27)",
     "[7479f98] Fix broken engine download URLs, catalog refresh, and MySQL graceful shutdown (2026-11-27)",
     "[f0e3f88] Make saved backup and export toasts clickable to open folder in Explorer (2026-11-27)",
@@ -57,7 +58,6 @@
     "[950747f] Add live progress loading bar & stage indicator for Cloud Test Connection (2026-11-21)",
     "[90a4dc9] Add standalone DariusDB-Repair.exe Repair All installer & separate Repair vs Repair All UI (2026-11-21)",
     "[b3c354f] Open Repair All modal without auto-running and rebuild installers (build 202611211432) (2026-11-21)",
-    "[d8c2fb7] Add 1-click Repair All full-system repair and rebuild installers (build 202611211417) (2026-11-21)",
-    "[2d88ef5] Add multi-tab SQL Browser and rebuild installers (build 202611211354) (2026-11-21)"
+    "[d8c2fb7] Add 1-click Repair All full-system repair and rebuild installers (build 202611211417) (2026-11-21)"
   ]
 }

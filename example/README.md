@@ -1,12 +1,27 @@
 # Darius DB (Lite Version 0.1.6) — System Examples & Screenshots
 
-Visual showcase of **Darius DB (Lite Version 0.1.6)** in action on Windows.
+Visual showcase of **Darius DB (Lite Version 0.1.6) — With Login** in action on Windows.
+
+- **Repository:** [https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login](https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login)
+- **Official Releases & Installer:** [https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases](https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases)
 
 ---
 
-## 1. Unified Services Dashboard & PHP / Apache / DB Stack
+## 1. Login Gate, Logout & Locked System Tray Restrictions
 
-Manage **Apache 2.4**, **PHP (8.2 / 8.3 / 8.4)**, **MariaDB**, **MySQL**, **PostgreSQL**, **MS SQL Server 2025**, **Redis**, and **Mailpit** with one-click toggle switches, Auto-Run service presets, quick config/log/data shortcuts, live GitHub update announcements, and the **Unified Full-Stack Diagram**.
+Protect your local & cloud stack behind a native **Login Gate** (`dariusdb` / `admin` default, customizable in **Settings → Login Credentials** with salted **PBKDF2-SHA256** password hashing). Sign out anytime via the **Dashboard header (`🔒 Logout`)**, **sidebar footer**, or **System Tray** — locking all System Tray actions (**Start All / Stop All**, per-service toggles, **Built-in Terminal**, **Data Folder**, and **Quit**) and rejecting unauthenticated backend actions until signed in again.
+
+### Login Credential Gate (`dariusdb` / `admin`)
+![Darius DB Login Credential Gate](login-gate.jpg)
+
+### Locked System Tray Menu (All Controls Disabled Until Sign-In)
+![Locked System Tray Menu](tray-locked.png)
+
+---
+
+## 2. Unified Services Dashboard & PHP / Apache / DB Stack
+
+Manage **Apache 2.4 (`2.4.71`)**, **PHP (`8.1` – `8.6`)**, **MariaDB (`13.1.2` / `12.3.4` / `11.8.10` / `11.4.14`)**, **MySQL (`26.10.0` / `9.7.4` / `8.4.13` / `8.0.46`)**, **PostgreSQL (`19.0` – `14.25`)**, **MS SQL Server 2025**, **Redis (`8.10.3`)**, and **Mailpit (`1.34.0`)** with one-click toggle switches, **Logout** lock buttons, Auto-Run service presets, quick config/log/data shortcuts, live GitHub update announcements, and the **Unified Full-Stack Diagram**.
 
 ![Darius DB Services Dashboard](dashboard-overview.jpg)
 
@@ -18,7 +33,7 @@ Manage **Apache 2.4**, **PHP (8.2 / 8.3 / 8.4)**, **MariaDB**, **MySQL**, **Post
 
 ---
 
-## 2. Database Manager & Fast SQL Browser
+## 3. Database Manager & Fast SQL Browser
 
 Browse databases and tables across **MariaDB**, **MySQL**, **PostgreSQL**, **MS SQL Server** (local & Cloud), and **Redis** with live database/table counts, resizable & collapsible split panes, stretchable result columns, fast non-blocking loading, inline filtering, and full table/row actions.
 
@@ -38,7 +53,7 @@ Browse databases and tables across **MariaDB**, **MySQL**, **PostgreSQL**, **MS 
 
 ---
 
-## 3. Row CRUD (Show, Edit & Create)
+## 4. Row CRUD (Show, Edit & Create)
 
 ### Show Row Details (with Field Copy & Copy JSON)
 ![Show Row Details](database-show-row.png)
@@ -51,7 +66,7 @@ Browse databases and tables across **MariaDB**, **MySQL**, **PostgreSQL**, **MS 
 
 ---
 
-## 4. Database Export, Full `.zip` Backup & Import / Restore
+## 5. Database Export, Full `.zip` Backup & Import / Restore
 
 ### Export (Entire Database, Single Table, or Selected Tables as `.sql`, `.zip`, or `.csv`)
 ![Database Export Modal](database-export.png)
@@ -67,7 +82,7 @@ Browse databases and tables across **MariaDB**, **MySQL**, **PostgreSQL**, **MS 
 
 ---
 
-## 5. Cloud Databases, Provider Presets & 2:00 AM Auto-Sync / Backup
+## 6. Cloud Databases, Provider Presets & 2:00 AM Auto-Sync / Backup
 
 Connect and manage **cPanel / Plesk / Hostinger (MySQL)**, **MonsterASP.NET / SmarterASP (MS SQL)**, **Supabase / Neon (PostgreSQL)**, **Aiven / TiDB / PlanetScale**, **AWS RDS / Azure SQL**, and **Redis Cloud**, complete with URI/ADO.NET quick-parse, live Local ↔ Cloud sync, and daily **2:00 AM Auto-Sync & `.zip` Auto-Backup** with 7-day retention purge.
 
@@ -96,7 +111,7 @@ Connect and manage **cPanel / Plesk / Hostinger (MySQL)**, **MonsterASP.NET / Sm
 
 ---
 
-## 6. Portable Engine Versions, Config & Logs, and Built-in Terminal
+## 7. Portable Engine Versions, Config & Logs, and Built-in Terminal
 
 ### Portable Versions Manager (Apache, PHP, MariaDB, MySQL, PostgreSQL, MS SQL, Redis, Mailpit)
 ![Portable Engine Versions Manager](versions-manager.png)
@@ -109,23 +124,23 @@ Connect and manage **cPanel / Plesk / Hostinger (MySQL)**, **MonsterASP.NET / Sm
 
 ---
 
-## 7. Settings (Ports, Credentials & Windows Integration)
+## 8. Settings (Ports, Login Credentials, Theme, Density & Windows Integration)
 
-Configure ports, default database credentials, Start All selection, close-to-tray behavior, and auto-start options saved cleanly to `settings.json`.
+Configure ports, database credentials, **Login Credentials** (username & salted PBKDF2-SHA256 password), Dark/Light theme, Comfortable/Compact density, Start All selection, close-to-tray behavior, and auto-start options saved cleanly to `settings.json`.
 
 ![Darius DB Settings](settings.jpg)
 
 ---
 
-## 8. Live GitHub System Version Updater
+## 9. Live GitHub System Version Updater
 
-Check online for new versions/builds, sync release announcements and commit history directly from GitHub, and perform 1-click in-place upgrades with automatic restart (`data/` and `www/` preserved).
+Check online against `dcquijano/Darius-DB-Lite-Version-With-Login` for new versions/builds, sync release announcements and commit history directly from GitHub, and perform 1-click in-place upgrades with automatic restart (`data/`, `www/`, and `settings.json` preserved).
 
 ![Darius DB System Version Updater](system-updater.png)
 
 ---
 
-## 9. Built-in Visual Guide, Keyboard Shortcuts (`F1`) & CLI / Ports Reference
+## 10. Built-in Visual Guide, Keyboard Shortcuts (`F1`) & CLI / Ports Reference
 
 Explore the interactive quick-start checklist, collapsible visual step-by-step guides (`Alt+8`), searchable keyboard shortcuts popup (`F1` / `Ctrl+/` / `?`), full shortcuts matrix, default engine ports (including Mailpit `:8025/:1025`), and one-click copy `darius` CLI commands.
 

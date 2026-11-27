@@ -19,12 +19,12 @@ const (
 	CLIAppVersion      = "0.1.6"
 	CLIAppAuthor       = "Darius Cumpio"
 	CLIAppCreated      = "November 19, 2026"
-	CLIAppRepo         = "https://github.com/dcquijano/Darius-DB-Lite-Version"
-	CLIAppInstallerURL = "https://drive.google.com/drive/folders/1FVLCHqOfxmP9PbSx70jy_BfH2Yn1E_UG?usp=sharing"
+	CLIAppRepo         = "https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login"
+	CLIAppInstallerURL = "https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases"
 )
 
 // CLIAppBuild identifies the build timestamp (overridden via -ldflags at build time).
-var CLIAppBuild = "202611271441"
+var CLIAppBuild = "202611271558"
 
 // RunCLI executes a CLI subcommand and returns an process exit code.
 func RunCLI(root string, args []string) int {

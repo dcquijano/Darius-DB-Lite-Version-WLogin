@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  RELEASES_REPO: ${{ vars.RELEASES_REPO || 'dcquijano/Darius-DB-Lite-Releases' }}
+  RELEASES_REPO: ${{ vars.RELEASES_REPO || 'dcquijano/Darius-DB-Lite-Version-With-Login' }}
 
 jobs:
   build-windows:

@@ -2582,7 +2582,7 @@
         ? `MariaDB (${mariaSvc.active || ":3306"})`
         : mysqlSvc?.state === "running"
           ? `MySQL (${mysqlSvc.active || ":3307"})`
-          : "MariaDB 11.4 (:3306) / MySQL 9.7 (:3307)";
+          : "MariaDB 13.1 / 11.4 (:3306) / MySQL 26.10 / 9.7 (:3307)";
 
     const stackGuideHtml = `
       <div class="stack-guide-card">
@@ -2590,12 +2590,12 @@
           <div>
             <strong style="font-size:14px">How They Work Together — Unified PHP + Apache + MariaDB / MySQL Stack</strong>
             <div class="muted" style="font-size:12px;margin-top:2px">
-              Compatible with <strong>PHP 8.2 / 8.3 / 8.4 with Apache 2.4</strong> + <strong>MariaDB 10.11 / 11.4</strong> &amp; <strong>MySQL 8.4 / 9.7</strong> (PDO <code>utf8mb4</code> · OPcache · Prepared Statements)
+              Compatible with <strong>PHP 8.1 – 8.6 with Apache 2.4</strong> + <strong>MariaDB 11.4 – 13.1</strong> &amp; <strong>MySQL 8.0 / 8.4 / 9.7 / 26.10</strong> (PDO <code>utf8mb4</code> · OPcache · Prepared Statements)
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" class="btn xs accent" data-act="copypdo" data-port="${activeDbPort}" title="Copy hardened PHP PDO (utf8mb4 + prepared statements) connection snippet">📋 Copy PHP PDO Snippet</button>
-            <button type="button" class="btn xs" data-act="install" data-engine="php" title="Switch or install PHP 8.2, 8.3, or 8.4">+ PHP Versions (8.2 / 8.3 / 8.4)</button>
+            <button type="button" class="btn xs" data-act="install" data-engine="php" title="Switch or install PHP 8.1 – 8.6">+ PHP Versions (8.1 – 8.6)</button>
           </div>
         </div>
         <div class="stack-flow">
@@ -4519,8 +4519,8 @@
       $("aboutVersionBadge").textContent = "Lite Version " + state.info.version;
       const installerUrl =
         state.info.installerUrl ||
-        "https://drive.google.com/drive/folders/1FVLCHqOfxmP9PbSx70jy_BfH2Yn1E_UG?usp=sharing";
-      const repoUrl = state.info.repo || "https://github.com/dcquijano/Darius-DB-Lite-Version";
+        "https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases";
+      const repoUrl = state.info.repo || "https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login";
       const aboutRows = [
         ["Application", state.info.name || `Darius DB (Lite Version ${state.info.version})`],
         ["Creator / Author", state.info.author],
@@ -4530,7 +4530,7 @@
         ["Version", `Lite Version ${state.info.version}`],
         ["License", `${state.info.license} Open Source`],
         ["GitHub Repository", repoUrl, repoUrl],
-        ["Official Installer (Google Drive)", installerUrl, installerUrl],
+        ["Official Installer (GitHub Releases)", installerUrl, installerUrl],
       ];
       $("aboutGrid").innerHTML = aboutRows
         .map(([k, v, link]) =>
@@ -4699,10 +4699,10 @@
     $("btnAnnounceGetSetup").onclick = () => {
       const url =
         state.info?.installerUrl ||
-        "https://drive.google.com/drive/folders/1FVLCHqOfxmP9PbSx70jy_BfH2Yn1E_UG?usp=sharing";
+        "https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases";
       if (rt()?.BrowserOpenURL) rt().BrowserOpenURL(url);
       else window.open(url, "_blank");
-      toast("Opened Official Darius DB Setup Installer folder (Google Drive)", "ok");
+      toast("Opened Official Darius DB Releases on GitHub", "ok");
     };
 
     let latestUpdateInfo = null;
@@ -4789,7 +4789,7 @@
           "loading",
           35,
           "⏳ Loading & checking online GitHub release...",
-          "Querying <code>dcquijano/Darius-DB-Lite-Version</code> version.json, commits &amp; releases..."
+          "Querying <code>dcquijano/Darius-DB-Lite-Version-With-Login</code> version.json, commits &amp; releases..."
         );
       }
       try {
@@ -4852,7 +4852,7 @@
           "loading",
           25,
           "⏳ Loading & fetching latest updates from GitHub...",
-          "Step 1/3: Connecting to <code>github.com/dcquijano/Darius-DB-Lite-Version</code>..."
+          "Step 1/3: Connecting to <code>github.com/dcquijano/Darius-DB-Lite-Version-With-Login</code>..."
         );
         const stepTimer = setTimeout(() => {
           setFetchProgress(

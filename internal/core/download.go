@@ -20,10 +20,8 @@ import (
 )
 
 const (
-	defaultReleasesCatalogURL    = "https://raw.githubusercontent.com/dcquijano/Darius-DB-Lite-Releases/main/catalog.json"
-	defaultReleasesCatalogAPIURL = "https://api.github.com/repos/dcquijano/Darius-DB-Lite-Releases/contents/catalog.json"
-	defaultRemoteCatalogURL      = "https://raw.githubusercontent.com/dcquijano/Darius-DB-Lite-Version/main/internal/core/catalog.json"
-	defaultRemoteCatalogAPIURL   = "https://api.github.com/repos/dcquijano/Darius-DB-Lite-Version/contents/internal/core/catalog.json"
+	defaultRemoteCatalogURL    = "https://raw.githubusercontent.com/dcquijano/Darius-DB-Lite-Version-With-Login/main/internal/core/catalog.json"
+	defaultRemoteCatalogAPIURL = "https://api.github.com/repos/dcquijano/Darius-DB-Lite-Version-With-Login/contents/internal/core/catalog.json"
 )
 
 //go:embed catalog.json
@@ -193,15 +191,11 @@ func RefreshCatalogWithToken(p *Paths, customURL, githubToken string) (Catalog, 
 		custom bool
 	}
 	sources := []catSource{
-		{defaultReleasesCatalogURL, "", false},
-		{defaultReleasesCatalogAPIURL, "application/vnd.github.raw+json", false},
 		{defaultRemoteCatalogURL, "", false},
 		{defaultRemoteCatalogAPIURL, "application/vnd.github.raw+json", false},
 	}
 	if tokens[0] != "" {
 		sources = []catSource{
-			{defaultReleasesCatalogAPIURL, "application/vnd.github.raw+json", false},
-			{defaultReleasesCatalogURL, "", false},
 			{defaultRemoteCatalogAPIURL, "application/vnd.github.raw+json", false},
 			{defaultRemoteCatalogURL, "", false},
 		}

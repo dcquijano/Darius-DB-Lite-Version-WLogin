@@ -20,7 +20,7 @@ const (
 	appVersion  = "0.1.6"
 	appAuthor   = "Darius Cumpio"
 	appCreated  = "November 19, 2026"
-	appRepo     = "https://github.com/dcquijano/Darius-DB-Lite-Version"
+	appRepo     = "https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login"
 	webview2URL = "https://developer.microsoft.com/en-us/microsoft-edge/webview2/"
 )
 

@@ -29,6 +29,18 @@ func TestTrayMenuAndServiceActionsRequireLogin(t *testing.T) {
 	if err := app.Start("mysql"); err == nil || !strings.Contains(err.Error(), "authentication required") {
 		t.Fatalf("expected Start to require authentication, got %v", err)
 	}
+	if err := app.SaveConfig("apache", "# test"); err == nil || !strings.Contains(err.Error(), "authentication required") {
+		t.Fatalf("expected SaveConfig to require authentication, got %v", err)
+	}
+	if _, err := app.TerminalExec("status"); err == nil || !strings.Contains(err.Error(), "authentication required") {
+		t.Fatalf("expected TerminalExec to require authentication, got %v", err)
+	}
+	if _, err := app.SetAutoRunConfig(true, map[string]bool{"mysql": true}); err == nil || !strings.Contains(err.Error(), "authentication required") {
+		t.Fatalf("expected SetAutoRunConfig to require authentication, got %v", err)
+	}
+	if err := app.SaveGitHubToken("ghp_test"); err == nil || !strings.Contains(err.Error(), "authentication required") {
+		t.Fatalf("expected SaveGitHubToken to require authentication, got %v", err)
+	}
 
 	lockedMenu := app.buildTrayMenu()
 	enabledCount := 0
