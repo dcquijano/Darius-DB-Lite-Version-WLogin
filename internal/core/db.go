@@ -897,6 +897,353 @@ type DatabaseDiagramData struct {
 	ForeignKeys []ForeignKeyInfo `json:"foreignKeys"`
 }
 
+type IndexInfo struct {
+	Name    string   `json:"name"`
+	Columns []string `json:"columns"`
+	Unique  bool     `json:"unique"`
+	Primary bool     `json:"primary"`
+	Type    string   `json:"type,omitempty"`
+}
+
+type TableDetails struct {
+	Engine        string           `json:"engine"`
+	Database      string           `json:"database"`
+	Schema        string           `json:"schema"`
+	Table         string           `json:"table"`
+	Kind          string           `json:"kind"`
+	StorageEngine string           `json:"storageEngine,omitempty"`
+	Collation     string           `json:"collation,omitempty"`
+	Comment       string           `json:"comment,omitempty"`
+	RowEstimate   int64            `json:"rowEstimate"`
+	DataBytes     int64            `json:"dataBytes"`
+	IndexBytes    int64            `json:"indexBytes"`
+	CreateTime    string           `json:"createTime,omitempty"`
+	DDL           string           `json:"ddl,omitempty"`
+	Columns       []ColumnInfo     `json:"columns"`
+	PrimaryKeys   []string         `json:"primaryKeys"`
+	ForeignKeys   []ForeignKeyInfo `json:"foreignKeys"`
+	ReferencedBy  []ForeignKeyInfo `json:"referencedBy"`
+	Indexes       []IndexInfo      `json:"indexes"`
+}
+
+// GetTableDetails returns complete structure, primary keys, outgoing & incoming foreign keys,
+// indexes, table properties, and CREATE DDL for tableName across MariaDB, MySQL, PostgreSQL, and MS SQL.
+func GetTableDetails(engine string, s EngineSettings, dbName, tableName string) (*TableDetails, error) {
+	schema, table := splitSchemaTable(engine, dbName, tableName)
+	if table == "" {
+		return nil, errors.New("table name is required")
+	}
+	if engine == "mssql" {
+		return mssqlTableDetails(s, dbName, schema, table)
+	}
+	if !isMy(engine) && engine != "postgresql" {
+		return nil, fmt.Errorf("table details are not supported for %s", engine)
+	}
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		td, err := tableDetailsOnceWithPool(engine, s, dbName, schema, table)
+		if err == nil {
+			return td, nil
+		}
+		lastErr = err
+		if attempt == 0 && isTransientConnErr(err) {
+			evictSQLPool(engine, s, dbName)
+			continue
+		}
+		return nil, err
+	}
+	return nil, lastErr
+}
+
+func tableDetailsOnceWithPool(engine string, s EngineSettings, dbName, schema, table string) (*TableDetails, error) {
+	db, err := pooledSQL(engine, s, dbName)
+	if err != nil {
+		return nil, err
+	}
+	cols, err := describeTableOnceWithPool(engine, s, dbName, schema, table)
+	if err != nil {
+		return nil, err
+	}
+
+	displayTable := table
+	if engine == "postgresql" && schema != "" && schema != "public" {
+		displayTable = schema + "." + table
+	}
+	td := &TableDetails{
+		Engine:       engine,
+		Database:     dbName,
+		Schema:       schema,
+		Table:        displayTable,
+		Kind:         "BASE TABLE",
+		Columns:      cols,
+		PrimaryKeys:  []string{},
+		ForeignKeys:  []ForeignKeyInfo{},
+		ReferencedBy: []ForeignKeyInfo{},
+		Indexes:      []IndexInfo{},
+	}
+	for _, c := range cols {
+		if c.IsPrimaryKey {
+			td.PrimaryKeys = append(td.PrimaryKeys, c.Name)
+		}
+	}
+
+	if isMy(engine) {
+		var kind, storageEng, collation, comment, createTime string
+		var rowEst, dataBytes, indexBytes int64
+		if err := db.QueryRow(`SELECT COALESCE(TABLE_TYPE, 'BASE TABLE'),
+				COALESCE(ENGINE, ''),
+				COALESCE(TABLE_COLLATION, ''),
+				COALESCE(TABLE_COMMENT, ''),
+				COALESCE(TABLE_ROWS, 0),
+				COALESCE(DATA_LENGTH, 0),
+				COALESCE(INDEX_LENGTH, 0),
+				COALESCE(DATE_FORMAT(CREATE_TIME, '%Y-%m-%d %H:%i:%s'), '')
+			FROM information_schema.TABLES
+			WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?`, schema, table).
+			Scan(&kind, &storageEng, &collation, &comment, &rowEst, &dataBytes, &indexBytes, &createTime); err == nil {
+			td.Kind = kind
+			td.StorageEngine = storageEng
+			td.Collation = collation
+			td.Comment = comment
+			td.RowEstimate = rowEst
+			td.DataBytes = dataBytes
+			td.IndexBytes = indexBytes
+			td.CreateTime = createTime
+		}
+
+		// Outgoing FKs (this table -> parent table)
+		if fkRows, err := db.Query(`SELECT k.CONSTRAINT_NAME, k.TABLE_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME,
+				COALESCE(r.UPDATE_RULE, ''), COALESCE(r.DELETE_RULE, '')
+			FROM information_schema.KEY_COLUMN_USAGE k
+			LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+				ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME
+			WHERE k.TABLE_SCHEMA = ? AND k.TABLE_NAME = ? AND k.REFERENCED_TABLE_NAME IS NOT NULL
+			ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION`, schema, table); err == nil {
+			for fkRows.Next() {
+				var fk ForeignKeyInfo
+				if fkRows.Scan(&fk.ConstraintName, &fk.FromTable, &fk.FromColumn, &fk.ToTable, &fk.ToColumn, &fk.UpdateRule, &fk.DeleteRule) == nil {
+					td.ForeignKeys = append(td.ForeignKeys, fk)
+				}
+			}
+			fkRows.Close()
+		}
+
+		// Incoming FKs (child tables -> this table)
+		if refRows, err := db.Query(`SELECT k.CONSTRAINT_NAME, k.TABLE_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME,
+				COALESCE(r.UPDATE_RULE, ''), COALESCE(r.DELETE_RULE, '')
+			FROM information_schema.KEY_COLUMN_USAGE k
+			LEFT JOIN information_schema.REFERENTIAL_CONSTRAINTS r
+				ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME AND r.TABLE_NAME = k.TABLE_NAME
+			WHERE k.REFERENCED_TABLE_SCHEMA = ? AND k.REFERENCED_TABLE_NAME = ?
+			ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION`, schema, table); err == nil {
+			for refRows.Next() {
+				var fk ForeignKeyInfo
+				if refRows.Scan(&fk.ConstraintName, &fk.FromTable, &fk.FromColumn, &fk.ToTable, &fk.ToColumn, &fk.UpdateRule, &fk.DeleteRule) == nil {
+					td.ReferencedBy = append(td.ReferencedBy, fk)
+				}
+			}
+			refRows.Close()
+		}
+
+		// Indexes
+		if idxRows, err := db.Query(`SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME, COALESCE(INDEX_TYPE, '')
+			FROM information_schema.STATISTICS
+			WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?
+			ORDER BY (INDEX_NAME <> 'PRIMARY'), INDEX_NAME, SEQ_IN_INDEX`, schema, table); err == nil {
+			idxByName := map[string]int{}
+			for idxRows.Next() {
+				var name, colName, idxType string
+				var nonUnique int
+				if idxRows.Scan(&name, &nonUnique, &colName, &idxType) != nil {
+					continue
+				}
+				if pos, ok := idxByName[name]; ok {
+					td.Indexes[pos].Columns = append(td.Indexes[pos].Columns, colName)
+				} else {
+					idxByName[name] = len(td.Indexes)
+					td.Indexes = append(td.Indexes, IndexInfo{
+						Name:    name,
+						Columns: []string{colName},
+						Unique:  nonUnique == 0,
+						Primary: strings.EqualFold(name, "PRIMARY"),
+						Type:    idxType,
+					})
+				}
+			}
+			idxRows.Close()
+		}
+
+		// Native SHOW CREATE TABLE / VIEW DDL
+		if ddlRows, err := db.Query("SHOW CREATE TABLE " + qualifiedTable(engine, schema, table)); err == nil {
+			if ddlRows.Next() {
+				colsList, _ := ddlRows.Columns()
+				if len(colsList) >= 2 {
+					vals := make([]sql.NullString, len(colsList))
+					ptrs := make([]interface{}, len(colsList))
+					for i := range vals {
+						ptrs[i] = &vals[i]
+					}
+					if ddlRows.Scan(ptrs...) == nil && vals[1].Valid {
+						td.DDL = vals[1].String
+					}
+				}
+			}
+			ddlRows.Close()
+		}
+		if td.DDL == "" {
+			td.DDL = synthesizeTableDDL(td)
+		}
+		return td, nil
+	}
+
+	// PostgreSQL
+	td.StorageEngine = "PostgreSQL"
+	var kind, comment string
+	var rowEst, dataBytes, indexBytes int64
+	if err := db.QueryRow(`SELECT
+			CASE WHEN cl.relkind IN ('v', 'm') THEN 'VIEW' ELSE 'BASE TABLE' END,
+			COALESCE(obj_description(cl.oid, 'pg_class'), ''),
+			GREATEST(COALESCE(cl.reltuples::bigint, 0), 0),
+			CASE WHEN cl.relkind IN ('v') THEN 0 ELSE COALESCE(pg_table_size(cl.oid), 0) END,
+			CASE WHEN cl.relkind IN ('v') THEN 0 ELSE COALESCE(pg_indexes_size(cl.oid), 0) END
+		FROM pg_class cl
+		JOIN pg_namespace ns ON ns.oid = cl.relnamespace
+		WHERE ns.nspname = $1 AND cl.relname = $2`, schema, table).
+		Scan(&kind, &comment, &rowEst, &dataBytes, &indexBytes); err == nil {
+		td.Kind = kind
+		td.Comment = comment
+		td.RowEstimate = rowEst
+		td.DataBytes = dataBytes
+		td.IndexBytes = indexBytes
+	}
+
+	pgFKQuery := `SELECT c.conname,
+			CASE WHEN n1.nspname = 'public' THEN c1.relname ELSE n1.nspname || '.' || c1.relname END,
+			a1.attname,
+			CASE WHEN n2.nspname = 'public' THEN c2.relname ELSE n2.nspname || '.' || c2.relname END,
+			a2.attname,
+			CASE c.confupdtype WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' WHEN 'r' THEN 'RESTRICT' ELSE 'NO ACTION' END,
+			CASE c.confdeltype WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' WHEN 'd' THEN 'SET DEFAULT' WHEN 'r' THEN 'RESTRICT' ELSE 'NO ACTION' END
+		FROM pg_constraint c
+		JOIN pg_class c1 ON c1.oid = c.conrelid
+		JOIN pg_namespace n1 ON n1.oid = c1.relnamespace
+		JOIN pg_class c2 ON c2.oid = c.confrelid
+		JOIN pg_namespace n2 ON n2.oid = c2.relnamespace
+		CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS u(att1, att2, ord)
+		JOIN pg_attribute a1 ON a1.attrelid = c1.oid AND a1.attnum = u.att1
+		JOIN pg_attribute a2 ON a2.attrelid = c2.oid AND a2.attnum = u.att2
+		WHERE c.contype = 'f' AND %s
+		ORDER BY 2, c.conname, u.ord`
+
+	if fkRows, err := db.Query(fmt.Sprintf(pgFKQuery, "n1.nspname = $1 AND c1.relname = $2"), schema, table); err == nil {
+		for fkRows.Next() {
+			var fk ForeignKeyInfo
+			if fkRows.Scan(&fk.ConstraintName, &fk.FromTable, &fk.FromColumn, &fk.ToTable, &fk.ToColumn, &fk.UpdateRule, &fk.DeleteRule) == nil {
+				td.ForeignKeys = append(td.ForeignKeys, fk)
+			}
+		}
+		fkRows.Close()
+	}
+	if refRows, err := db.Query(fmt.Sprintf(pgFKQuery, "n2.nspname = $1 AND c2.relname = $2"), schema, table); err == nil {
+		for refRows.Next() {
+			var fk ForeignKeyInfo
+			if refRows.Scan(&fk.ConstraintName, &fk.FromTable, &fk.FromColumn, &fk.ToTable, &fk.ToColumn, &fk.UpdateRule, &fk.DeleteRule) == nil {
+				td.ReferencedBy = append(td.ReferencedBy, fk)
+			}
+		}
+		refRows.Close()
+	}
+
+	if idxRows, err := db.Query(`SELECT ic.relname, i.indisunique, i.indisprimary, COALESCE(am.amname, ''), COALESCE(a.attname, '(expr)')
+		FROM pg_index i
+		JOIN pg_class cl ON cl.oid = i.indrelid
+		JOIN pg_namespace ns ON ns.oid = cl.relnamespace
+		JOIN pg_class ic ON ic.oid = i.indexrelid
+		JOIN pg_am am ON am.oid = ic.relam
+		CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+		LEFT JOIN pg_attribute a ON a.attrelid = cl.oid AND a.attnum = k.attnum AND k.attnum > 0
+		WHERE ns.nspname = $1 AND cl.relname = $2
+		ORDER BY (NOT i.indisprimary), ic.relname, k.ord`, schema, table); err == nil {
+		idxByName := map[string]int{}
+		for idxRows.Next() {
+			var name, idxType, colName string
+			var uniq, pri bool
+			if idxRows.Scan(&name, &uniq, &pri, &idxType, &colName) != nil {
+				continue
+			}
+			if pos, ok := idxByName[name]; ok {
+				td.Indexes[pos].Columns = append(td.Indexes[pos].Columns, colName)
+			} else {
+				idxByName[name] = len(td.Indexes)
+				td.Indexes = append(td.Indexes, IndexInfo{
+					Name:    name,
+					Columns: []string{colName},
+					Unique:  uniq,
+					Primary: pri,
+					Type:    strings.ToUpper(idxType),
+				})
+			}
+		}
+		idxRows.Close()
+	}
+
+	td.DDL = synthesizeTableDDL(td)
+	return td, nil
+}
+
+func synthesizeTableDDL(td *TableDetails) string {
+	if td == nil || len(td.Columns) == 0 {
+		return ""
+	}
+	var lines []string
+	for _, c := range td.Columns {
+		def := "  " + quoteIdent(td.Engine, c.Name) + " " + c.DataType
+		if !c.Nullable {
+			def += " NOT NULL"
+		}
+		if c.IsAutoIncrement && td.Engine == "mssql" {
+			def += " IDENTITY(1,1)"
+		} else if c.IsAutoIncrement && isMy(td.Engine) {
+			def += " AUTO_INCREMENT"
+		}
+		if c.DefaultVal != nil && strings.TrimSpace(*c.DefaultVal) != "" {
+			def += " DEFAULT " + strings.TrimSpace(*c.DefaultVal)
+		}
+		lines = append(lines, def)
+	}
+	if len(td.PrimaryKeys) > 0 {
+		pkCols := make([]string, len(td.PrimaryKeys))
+		for i, k := range td.PrimaryKeys {
+			pkCols[i] = quoteIdent(td.Engine, k)
+		}
+		lines = append(lines, "  PRIMARY KEY ("+strings.Join(pkCols, ", ")+")")
+	}
+	for _, fk := range td.ForeignKeys {
+		refSchema, refTable := splitSchemaTable(td.Engine, td.Database, fk.ToTable)
+		refIdent := quoteIdent(td.Engine, refTable)
+		if strings.Contains(fk.ToTable, ".") && refSchema != "" {
+			refIdent = qualifiedTable(td.Engine, refSchema, refTable)
+		}
+		fkLine := fmt.Sprintf("  CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s (%s)",
+			quoteIdent(td.Engine, fk.ConstraintName),
+			quoteIdent(td.Engine, fk.FromColumn),
+			refIdent,
+			quoteIdent(td.Engine, fk.ToColumn),
+		)
+		if fk.DeleteRule != "" && !strings.EqualFold(fk.DeleteRule, "NO ACTION") && !strings.EqualFold(fk.DeleteRule, "NO_ACTION") {
+			fkLine += " ON DELETE " + strings.ReplaceAll(fk.DeleteRule, "_", " ")
+		}
+		if fk.UpdateRule != "" && !strings.EqualFold(fk.UpdateRule, "NO ACTION") && !strings.EqualFold(fk.UpdateRule, "NO_ACTION") {
+			fkLine += " ON UPDATE " + strings.ReplaceAll(fk.UpdateRule, "_", " ")
+		}
+		lines = append(lines, fkLine)
+	}
+	return fmt.Sprintf("CREATE TABLE %s (\n%s\n);",
+		qualifiedTable(td.Engine, td.Schema, strings.TrimPrefix(td.Table, td.Schema+".")),
+		strings.Join(lines, ",\n"),
+	)
+}
+
 // GetDatabaseDiagram returns all tables, columns, and foreign key relationships for dbName
 // in a minimal batch of metadata queries suitable for rendering an interactive ER diagram.
 func GetDatabaseDiagram(engine string, s EngineSettings, dbName string) (*DatabaseDiagramData, error) {

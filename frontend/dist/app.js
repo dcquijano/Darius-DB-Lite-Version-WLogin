@@ -259,11 +259,12 @@
     return `Query ${n}`;
   }
 
-  function createSqlTabObj({ engine = state.dbEngine, db = state.sqlDb, table = "", title = "", sql = "", kind = "query", diagram = null, pageSize = state.sqlPageSize || 50 } = {}) {
+  function createSqlTabObj({ engine = state.dbEngine, db = state.sqlDb, table = "", title = "", sql = "", kind = "query", diagram = null, resultView = "data", pageSize = state.sqlPageSize || 50 } = {}) {
     const id = `sqltab-${++sqlTabIdSeq}`;
     return {
       id,
       kind: kind || "query",
+      resultView: resultView || "data",
       title: title || table || nextQueryTabTitle(engine),
       engine,
       db: db || "",
@@ -299,7 +300,7 @@
     tab.colWidths = state.sqlColWidths;
     if ($("sqlEditor")) tab.sql = $("sqlEditor").value;
     if ($("sqlRowFilter")) tab.filter = $("sqlRowFilter").value;
-    if ($("sqlMeta")) {
+    if ($("sqlMeta") && tab.resultView !== "structure") {
       tab.metaText = $("sqlMeta").textContent;
       tab.metaError = $("sqlMeta").parentElement?.classList.contains("error") || false;
     }
@@ -375,14 +376,21 @@
         meta.textContent = tab.metaText || "Ready";
         meta.parentElement.className = tab.metaError ? "result-meta-bar error" : "result-meta-bar";
       }
-      if (tab.result && tab.result.isQuery) {
-        renderSqlTable(tab.result);
-      } else {
-        if ($("sqlResults")) $("sqlResults").innerHTML = "";
+      if (tab.resultView === "structure" && tab.table) {
         hideSqlPager();
+        updateSqlTableToolbar();
+        renderSqlTabs();
+        renderSqlStructureView(tab);
+      } else {
+        if (tab.result && tab.result.isQuery) {
+          renderSqlTable(tab.result);
+        } else {
+          if ($("sqlResults")) $("sqlResults").innerHTML = "";
+          hideSqlPager();
+        }
+        updateSqlTableToolbar();
+        renderSqlTabs();
       }
-      updateSqlTableToolbar();
-      renderSqlTabs();
     }
 
     if (syncSidebar && tab.db && tab.db !== state.sqlDb && tab.engine === state.dbEngine) {
@@ -2714,6 +2722,10 @@
   const sqlTablesCache = new Map();
   const sqlSchemaCache = new Map();
   const sqlSchemaInFlight = new Map();
+  const sqlTableDetailsCache = new Map();
+  const sqlTableDetailsInFlight = new Map();
+  const sqlExpandedTables = new Set();
+  const sqlCollapsedSubGroups = new Set();
   let sqlDbsReqSeq = 0;
   let sqlTablesReqSeq = 0;
   let sqlQueryReqSeq = 0;
@@ -2723,6 +2735,7 @@
       sqlDbsCache.clear();
       sqlTablesCache.clear();
       sqlSchemaCache.clear();
+      sqlTableDetailsCache.clear();
       return;
     }
     const engPrefix = `${engine}|`;
@@ -2730,6 +2743,7 @@
       sqlDbsCache.delete(engine);
       for (const k of sqlTablesCache.keys()) if (k.startsWith(engPrefix)) sqlTablesCache.delete(k);
       for (const k of sqlSchemaCache.keys()) if (k.startsWith(engPrefix)) sqlSchemaCache.delete(k);
+      for (const k of sqlTableDetailsCache.keys()) if (k.startsWith(engPrefix)) sqlTableDetailsCache.delete(k);
       return;
     }
     const dbKey = `${engine}|${db}`;
@@ -2737,9 +2751,394 @@
     if (!table) {
       sqlTablesCache.delete(dbKey);
       for (const k of sqlSchemaCache.keys()) if (k.startsWith(dbPrefix)) sqlSchemaCache.delete(k);
+      for (const k of sqlTableDetailsCache.keys()) if (k.startsWith(dbPrefix)) sqlTableDetailsCache.delete(k);
       return;
     }
     sqlSchemaCache.delete(`${dbKey}|${table}`);
+    sqlTableDetailsCache.delete(`${dbKey}|${table}`);
+  }
+
+  async function ensureTableDetails(engine, db, table, force = false) {
+    if (!engine || !db || !table) return null;
+    const key = `${engine}|${db}|${table}`;
+    if (!force && sqlTableDetailsCache.has(key)) return sqlTableDetailsCache.get(key);
+    if (!force && sqlTableDetailsInFlight.has(key)) return sqlTableDetailsInFlight.get(key);
+    const p = api()
+      .GetTableDetails(engine, db, table)
+      .then((td) => {
+        if (!td) return null;
+        sqlTableDetailsCache.set(key, td);
+        if (Array.isArray(td.columns) && td.columns.length) {
+          sqlSchemaCache.set(key, td.columns);
+          state.sqlTabs.forEach((t) => {
+            if (t.engine === engine && t.db === db && t.table === table) t.columns = td.columns;
+          });
+          if (state.dbEngine === engine && (getActiveSqlTab()?.db || state.sqlDb) === db && state.sqlTable === table) {
+            state.sqlColumns = td.columns;
+          }
+        }
+        return td;
+      })
+      .finally(() => {
+        sqlTableDetailsInFlight.delete(key);
+      });
+    sqlTableDetailsInFlight.set(key, p);
+    return p;
+  }
+
+  function findSqlTableObj(tableName) {
+    const raw = String(tableName || "").trim();
+    if (!raw) return null;
+    const low = raw.toLowerCase();
+    const strip = (s) => String(s || "").replace(/^.*\./, "").toLowerCase();
+    return (
+      state.sqlTables.find((t) => t.name === raw) ||
+      state.sqlTables.find((t) => String(t.name || "").toLowerCase() === low) ||
+      state.sqlTables.find((t) => strip(t.name) === strip(raw)) ||
+      null
+    );
+  }
+
+  function renderTableInspectorInto(container, td, { engine, db, table }) {
+    if (!container) return;
+    if (!td) {
+      container.innerHTML = `<div class="empty-note">Could not load structure for ${esc(table)}.</div>`;
+      return;
+    }
+    const cols = td.columns || [];
+    const fks = td.foreignKeys || [];
+    const refs = td.referencedBy || [];
+    const idxs = td.indexes || [];
+
+    const fkByCol = new Map();
+    fks.forEach((fk) => {
+      const k = String(fk.fromColumn || "").toLowerCase();
+      if (!fkByCol.has(k)) fkByCol.set(k, []);
+      fkByCol.get(k).push(fk);
+    });
+
+    const totalSize = (td.dataBytes || 0) + (td.indexBytes || 0);
+    const propsHtml = [
+      td.kind ? `<span>Type: <strong>${esc(td.kind)}</strong></span>` : "",
+      td.storageEngine ? `<span>Engine: <strong>${esc(td.storageEngine)}</strong></span>` : "",
+      td.collation ? `<span>Collation: <strong class="tbl-insp-mono">${esc(td.collation)}</strong></span>` : "",
+      `<span>Approx Rows: <strong>${Number(td.rowEstimate || 0).toLocaleString()}</strong></span>`,
+      totalSize > 0
+        ? `<span>Size: <strong>${esc(formatBytes(totalSize))}</strong> (${esc(formatBytes(td.dataBytes || 0))} data · ${esc(formatBytes(td.indexBytes || 0))} idx)</span>`
+        : "",
+      td.createTime ? `<span>Created: <strong>${esc(td.createTime)}</strong></span>` : "",
+      td.comment ? `<span>Comment: <strong>${esc(td.comment)}</strong></span>` : "",
+    ]
+      .filter(Boolean)
+      .join("");
+
+    const colsRows = cols
+      .map((c, idx) => {
+        const colFks = fkByCol.get(String(c.name || "").toLowerCase()) || [];
+        const badges = [
+          c.isPrimaryKey ? `<span class="key-badge pk" title="Primary Key">PK</span>` : "",
+          colFks.length ? `<span class="key-badge fk" title="Foreign Key">FK</span>` : "",
+          c.isAutoIncrement ? `<span class="key-badge ai" title="Auto Increment / Identity">AI</span>` : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        const refCell = colFks.length
+          ? colFks
+              .map(
+                (fk) =>
+                  `<button type="button" class="fk-entity-chip" data-insp-jump-table="${esc(fk.toTable)}" data-insp-jump-mode="structure" title="Click to inspect ${esc(fk.toTable)} (${esc(fk.constraintName)})">→ ${esc(fk.toTable)}.${esc(fk.toColumn)}</button>`
+              )
+              .join(" ")
+          : `<span class="muted">—</span>`;
+        const defVal = c.defaultVal !== undefined && c.defaultVal !== null ? `<span class="tbl-insp-mono">${esc(c.defaultVal)}</span>` : `<span class="muted">NULL</span>`;
+        return `<tr>
+          <td class="muted">${idx + 1}</td>
+          <td class="tbl-insp-mono"><strong>${esc(c.name)}</strong> ${badges}</td>
+          <td class="tbl-insp-mono">${esc(c.dataType || "")}</td>
+          <td>${c.nullable ? `<span class="muted">YES</span>` : `<strong>NO</strong>`}</td>
+          <td>${defVal}</td>
+          <td>${refCell}</td>
+        </tr>`;
+      })
+      .join("");
+
+    const fkRows = fks.length
+      ? fks
+          .map(
+            (fk) => `<tr>
+            <td class="tbl-insp-mono">${esc(fk.constraintName || "—")}</td>
+            <td class="tbl-insp-mono"><strong>${esc(fk.fromColumn)}</strong></td>
+            <td>
+              <button type="button" class="fk-entity-chip" data-insp-jump-table="${esc(fk.toTable)}" data-insp-jump-mode="structure" title="Inspect entity ${esc(fk.toTable)}">→ ${esc(fk.toTable)}.${esc(fk.toColumn)}</button>
+              <button type="button" class="fk-rows-btn" data-insp-jump-table="${esc(fk.toTable)}" data-insp-jump-mode="data" title="Open ${esc(fk.toTable)} rows">📊 Rows</button>
+            </td>
+            <td class="tbl-insp-mono">${esc(fk.updateRule || "NO ACTION")}</td>
+            <td class="tbl-insp-mono">${esc(fk.deleteRule || "NO ACTION")}</td>
+          </tr>`
+          )
+          .join("")
+      : "";
+
+    const refRows = refs.length
+      ? refs
+          .map(
+            (fk) => `<tr>
+            <td>
+              <button type="button" class="fk-entity-chip incoming" data-insp-jump-table="${esc(fk.fromTable)}" data-insp-jump-mode="structure" title="Inspect child entity ${esc(fk.fromTable)}">← ${esc(fk.fromTable)}.${esc(fk.fromColumn)}</button>
+              <button type="button" class="fk-rows-btn" data-insp-jump-table="${esc(fk.fromTable)}" data-insp-jump-mode="data" title="Open ${esc(fk.fromTable)} rows">📊 Rows</button>
+            </td>
+            <td class="tbl-insp-mono"><strong>${esc(fk.toColumn)}</strong></td>
+            <td class="tbl-insp-mono">${esc(fk.constraintName || "—")}</td>
+            <td class="tbl-insp-mono">${esc(fk.updateRule || "NO ACTION")}</td>
+            <td class="tbl-insp-mono">${esc(fk.deleteRule || "NO ACTION")}</td>
+          </tr>`
+          )
+          .join("")
+      : "";
+
+    const idxRows = idxs.length
+      ? idxs
+          .map((ix) => {
+            const badge = ix.primary
+              ? `<span class="key-badge pk">PRIMARY</span>`
+              : ix.unique
+              ? `<span class="key-badge uniq">UNIQUE</span>`
+              : `<span class="key-badge idx">INDEX</span>`;
+            return `<tr>
+              <td class="tbl-insp-mono"><strong>${esc(ix.name)}</strong></td>
+              <td>${badge}</td>
+              <td class="tbl-insp-mono">${esc((ix.columns || []).join(", "))}</td>
+              <td class="tbl-insp-mono muted">${esc(ix.type || "—")}</td>
+            </tr>`;
+          })
+          .join("")
+      : "";
+
+    container.innerHTML = `<div class="tbl-inspector" data-insp-engine="${esc(engine)}" data-insp-db="${esc(db)}" data-insp-table="${esc(table)}">
+      <div class="tbl-insp-head">
+        <div>
+          <div class="tbl-insp-title-row">
+            <h4 class="tbl-insp-title">${esc(td.table || table)}</h4>
+            <span class="type-tag">${esc(td.kind || "TABLE")}</span>
+            ${td.primaryKeys?.length ? `<span class="key-badge pk">PK: ${esc(td.primaryKeys.join(", "))}</span>` : ""}
+            ${fks.length ? `<span class="key-badge fk">${fks.length} FK${fks.length === 1 ? "" : "s"}</span>` : ""}
+            ${refs.length ? `<span class="key-badge ref">${refs.length} Ref By</span>` : ""}
+          </div>
+          <div class="tbl-insp-props">${propsHtml}</div>
+        </div>
+        <div class="tbl-insp-actions">
+          <button type="button" class="btn xs" data-insp-act="refresh" title="Refresh table metadata">↻ Refresh</button>
+          <button type="button" class="btn xs" data-insp-act="diagram" title="Open ER diagram focused on this table">🗺️ ER Diagram</button>
+          ${td.ddl ? `<button type="button" class="btn xs" data-insp-act="copy-ddl" title="Copy CREATE TABLE SQL">📋 Copy DDL</button>` : ""}
+          ${td.ddl ? `<button type="button" class="btn xs" data-insp-act="editor-ddl" title="Put CREATE TABLE SQL into the SQL editor">📝 Load DDL</button>` : ""}
+        </div>
+      </div>
+
+      <div class="tbl-insp-section">
+        <div class="tbl-insp-sec-head">
+          <span>🧱 Columns</span>
+          <span class="sec-count">${cols.length}</span>
+        </div>
+        ${
+          cols.length
+            ? `<div class="tbl-insp-table-wrap"><table class="tbl-insp-table">
+                <thead><tr><th>#</th><th>Column</th><th>Type</th><th>Nullable</th><th>Default</th><th>References</th></tr></thead>
+                <tbody>${colsRows}</tbody>
+              </table></div>`
+            : `<div class="tbl-insp-empty">No columns found.</div>`
+        }
+      </div>
+
+      <div class="tbl-insp-section">
+        <div class="tbl-insp-sec-head">
+          <span>🔗 Foreign Keys (Outgoing → Parent Entities)</span>
+          <span class="sec-count">${fks.length}</span>
+        </div>
+        ${
+          fks.length
+            ? `<div class="tbl-insp-table-wrap"><table class="tbl-insp-table">
+                <thead><tr><th>Constraint</th><th>Column</th><th>Referenced Entity &amp; Column</th><th>ON UPDATE</th><th>ON DELETE</th></tr></thead>
+                <tbody>${fkRows}</tbody>
+              </table></div>`
+            : `<div class="tbl-insp-empty">No outgoing foreign key constraints on this table.</div>`
+        }
+      </div>
+
+      <div class="tbl-insp-section">
+        <div class="tbl-insp-sec-head">
+          <span>↩️ Referenced By (Incoming ← Child Entities)</span>
+          <span class="sec-count">${refs.length}</span>
+        </div>
+        ${
+          refs.length
+            ? `<div class="tbl-insp-table-wrap"><table class="tbl-insp-table">
+                <thead><tr><th>Child Entity &amp; Column</th><th>Local Column</th><th>Constraint</th><th>ON UPDATE</th><th>ON DELETE</th></tr></thead>
+                <tbody>${refRows}</tbody>
+              </table></div>`
+            : `<div class="tbl-insp-empty">No other tables reference this table via a foreign key.</div>`
+        }
+      </div>
+
+      <div class="tbl-insp-section">
+        <div class="tbl-insp-sec-head">
+          <span>⚡ Indexes</span>
+          <span class="sec-count">${idxs.length}</span>
+        </div>
+        ${
+          idxs.length
+            ? `<div class="tbl-insp-table-wrap"><table class="tbl-insp-table">
+                <thead><tr><th>Index Name</th><th>Kind</th><th>Columns</th><th>Type</th></tr></thead>
+                <tbody>${idxRows}</tbody>
+              </table></div>`
+            : `<div class="tbl-insp-empty">No indexes found.</div>`
+        }
+      </div>
+
+      ${
+        td.ddl
+          ? `<div class="tbl-insp-section">
+              <div class="tbl-insp-sec-head">
+                <span>📜 Table Definition (DDL)</span>
+                <button type="button" class="btn xs ghost" data-insp-act="copy-ddl">📋 Copy</button>
+              </div>
+              <pre class="tbl-insp-ddl">${esc(td.ddl)}</pre>
+            </div>`
+          : ""
+      }
+    </div>`;
+    container.scrollTop = 0;
+  }
+
+  async function renderSqlStructureView(tab, { forceRefresh = false } = {}) {
+    if (!tab || !tab.table) return;
+    const wrap = $("sqlResults");
+    const meta = $("sqlMeta");
+    const reqEngine = tab.engine;
+    const reqDb = tab.db || state.sqlDb;
+    const reqTable = tab.table;
+    const key = `${reqEngine}|${reqDb}|${reqTable}`;
+
+    hideSqlPager();
+    if (!forceRefresh && sqlTableDetailsCache.has(key)) {
+      const td = sqlTableDetailsCache.get(key);
+      if (meta) {
+        meta.parentElement.className = "result-meta-bar";
+        meta.textContent = `${reqTable} · ${(td.columns || []).length} col(s) · ${(td.foreignKeys || []).length} FK(s) · ${(td.referencedBy || []).length} ref by · ${(td.indexes || []).length} index(es)`;
+      }
+      renderTableInspectorInto(wrap, td, { engine: reqEngine, db: reqDb, table: reqTable });
+      return;
+    }
+
+    if (meta) {
+      meta.parentElement.className = "result-meta-bar";
+      meta.textContent = `Loading structure & foreign keys for ${reqTable}...`;
+    }
+    if (wrap) {
+      wrap.innerHTML = `<div class="empty-note">Loading columns, foreign keys, indexes &amp; properties for ${esc(reqTable)}...</div>`;
+    }
+    try {
+      const td = await ensureTableDetails(reqEngine, reqDb, reqTable, forceRefresh);
+      const cur = getActiveSqlTab();
+      if (!cur || cur.id !== tab.id || cur.resultView !== "structure" || cur.table !== reqTable) return;
+      if (meta && td) {
+        meta.parentElement.className = "result-meta-bar";
+        meta.textContent = `${reqTable} · ${(td.columns || []).length} col(s) · ${(td.foreignKeys || []).length} FK(s) · ${(td.referencedBy || []).length} ref by · ${(td.indexes || []).length} index(es)`;
+      }
+      renderTableInspectorInto(wrap, td, { engine: reqEngine, db: reqDb, table: reqTable });
+      if (sqlExpandedTables.has(key)) renderSqlTableList();
+    } catch (e) {
+      const cur = getActiveSqlTab();
+      if (!cur || cur.id !== tab.id || cur.resultView !== "structure") return;
+      if (meta) {
+        meta.parentElement.className = "result-meta-bar error";
+        meta.textContent = errMsg(e);
+      }
+      if (wrap) {
+        wrap.innerHTML = `<div class="empty-note">Failed to load table structure: ${esc(errMsg(e))}</div>`;
+      }
+    }
+  }
+
+  async function openTableStructure(tableObjOrName, { forceRefresh = false } = {}) {
+    const tblObj = typeof tableObjOrName === "string" ? findSqlTableObj(tableObjOrName) : tableObjOrName;
+    const tableName = tblObj ? tblObj.name : String(tableObjOrName || "").trim();
+    if (!tableName) return;
+    syncActiveTabFromDom();
+    const reqEngine = state.dbEngine;
+    const reqDb = state.sqlDb;
+    let targetTab = engineTabs(reqEngine).find((t) => t.db === reqDb && t.table === tableName);
+    if (!targetTab) {
+      const cur = ensureActiveSqlTab();
+      if (isBlankSqlTab(cur)) {
+        targetTab = cur;
+        targetTab.engine = reqEngine;
+        targetTab.db = reqDb;
+        targetTab.table = tableName;
+        targetTab.title = tableName;
+      } else {
+        targetTab = createSqlTabObj({
+          engine: reqEngine,
+          db: reqDb,
+          table: tableName,
+          title: tableName,
+          resultView: "structure",
+        });
+        state.sqlTabs.push(targetTab);
+      }
+    }
+    if (tblObj && !targetTab.sql) {
+      targetTab.sql = tblObj.select || "";
+    }
+    targetTab.table = tableName;
+    targetTab.title = tableName;
+    targetTab.db = reqDb;
+    targetTab.resultView = "structure";
+    if (targetTab.detached) {
+      dockSqlTab(targetTab.id);
+    }
+    applyTabToDom(targetTab);
+    if (forceRefresh) {
+      await renderSqlStructureView(targetTab, { forceRefresh: true });
+    }
+  }
+
+  async function toggleExpandTableNode(tableName) {
+    if (!state.dbEngine || !state.sqlDb || !tableName) return;
+    const key = `${state.dbEngine}|${state.sqlDb}|${tableName}`;
+    if (sqlExpandedTables.has(key)) {
+      sqlExpandedTables.delete(key);
+      renderSqlTableList();
+      return;
+    }
+    sqlExpandedTables.add(key);
+    renderSqlTableList();
+    if (!sqlTableDetailsCache.has(key)) {
+      try {
+        await ensureTableDetails(state.dbEngine, state.sqlDb, tableName, false);
+      } catch (e) {
+        toast(`Could not load details for ${tableName}: ${errMsg(e)}`, "err");
+        sqlExpandedTables.delete(key);
+      }
+      renderSqlTableList();
+    }
+  }
+
+  async function jumpToRelatedEntity(targetTableName, mode = "structure") {
+    const tblObj = findSqlTableObj(targetTableName);
+    if (!tblObj) {
+      toast(`Table "${targetTableName}" was not found in database "${state.sqlDb}"`, "err");
+      return;
+    }
+    if (mode === "data") {
+      await selectSqlTable(tblObj, false);
+    } else {
+      await openTableStructure(tblObj);
+    }
+    const idx = state.sqlTables.indexOf(tblObj);
+    if (idx >= 0) {
+      const nodeEl = $("sqlTableList")?.querySelector(`.tree-node[data-table-idx="${idx}"]`);
+      nodeEl?.scrollIntoView?.({ block: "nearest" });
+    }
   }
 
   async function ensureSqlColumns(engine, db, table) {
@@ -2923,16 +3322,26 @@
 
   function updateSqlTableToolbar() {
     const hasTable = !!state.sqlTable;
+    const curTab = getActiveSqlTab();
+    const isStructure = hasTable && curTab?.resultView === "structure";
     const chip = $("sqlActiveTable");
     if (chip) {
       chip.hidden = !hasTable;
       chip.textContent = hasTable ? state.sqlTable : "";
     }
+    const viewSeg = $("sqlResultViewSeg");
+    if (viewSeg) {
+      viewSeg.hidden = !hasTable;
+      viewSeg.querySelectorAll("[data-sql-view]").forEach((btn) => {
+        const active = (btn.dataset.sqlView === "structure") === isStructure;
+        btn.classList.toggle("active", active);
+      });
+    }
     if ($("btnRowCreate")) $("btnRowCreate").hidden = !hasTable;
     if ($("btnMetaExportTable")) $("btnMetaExportTable").hidden = !hasTable;
-    if ($("btnMetaCreateRow")) $("btnMetaCreateRow").hidden = !hasTable;
-    if ($("btnMetaShowAll")) $("btnMetaShowAll").hidden = !hasTable;
-    if ($("sqlRowFilter")) $("sqlRowFilter").hidden = !(state.sqlLastResult && state.sqlLastResult.isQuery);
+    if ($("btnMetaCreateRow")) $("btnMetaCreateRow").hidden = !hasTable || isStructure;
+    if ($("btnMetaShowAll")) $("btnMetaShowAll").hidden = !hasTable || isStructure;
+    if ($("sqlRowFilter")) $("sqlRowFilter").hidden = isStructure || !(state.sqlLastResult && state.sqlLastResult.isQuery);
   }
 
   async function loadSqlTables(db, force = false, background = false) {
@@ -3026,20 +3435,140 @@
       list.innerHTML = `<div class="empty-note">No tables</div>`;
       return;
     }
+    const prevScrollTop = list.scrollTop;
     const curTab = getActiveSqlTab();
     const activeMatchDb = !curTab || !curTab.db || curTab.db === state.sqlDb;
+
+    const renderTableTreeChildren = (tableName, key) => {
+      const td = sqlTableDetailsCache.get(key);
+      if (!td) {
+        return `<div class="tree-children"><div class="tree-leaf is-muted">Loading columns &amp; foreign keys...</div></div>`;
+      }
+      const cols = td.columns || [];
+      const fks = td.foreignKeys || [];
+      const refs = td.referencedBy || [];
+      const idxs = td.indexes || [];
+      const fkByCol = new Map();
+      fks.forEach((fk) => {
+        const k = String(fk.fromColumn || "").toLowerCase();
+        if (!fkByCol.has(k)) fkByCol.set(k, fk);
+      });
+
+      const colsGrpKey = `${key}::cols`;
+      const keysGrpKey = `${key}::keys`;
+      const idxGrpKey = `${key}::idx`;
+      const colsCollapsed = sqlCollapsedSubGroups.has(colsGrpKey);
+      const keysCollapsed = sqlCollapsedSubGroups.has(keysGrpKey);
+      const idxCollapsed = sqlCollapsedSubGroups.has(idxGrpKey);
+      const totalKeys = (td.primaryKeys?.length || 0) + fks.length + refs.length;
+
+      const colsListHtml = colsCollapsed
+        ? ""
+        : `<div class="tree-sub-list">${
+            cols.length
+              ? cols
+                  .map((c) => {
+                    const fk = fkByCol.get(String(c.name || "").toLowerCase());
+                    const badge = c.isPrimaryKey
+                      ? `<span class="key-badge pk">PK</span>`
+                      : fk
+                      ? `<span class="key-badge fk">FK</span>`
+                      : "";
+                    const meta = fk ? `→ ${fk.toTable}.${fk.toColumn}` : c.dataType || "";
+                    if (fk) {
+                      return `<div class="tree-leaf is-fk-link" data-jump-table="${esc(fk.toTable)}" title="Foreign Key: ${esc(c.name)} → ${esc(fk.toTable)}.${esc(fk.toColumn)} (${esc(fk.constraintName || "")}) — Click to open ${esc(fk.toTable)}">
+                        ${badge}<span class="leaf-name">${esc(c.name)}</span><span class="leaf-meta">${esc(meta)}</span>
+                      </div>`;
+                    }
+                    return `<div class="tree-leaf" data-open-structure="${esc(tableName)}" title="${esc(c.name)} · ${esc(c.dataType || "")}${c.nullable ? " · NULL" : " · NOT NULL"}">
+                      ${badge}<span class="leaf-name">${esc(c.name)}</span><span class="leaf-meta">${esc(meta)}</span>
+                    </div>`;
+                  })
+                  .join("")
+              : `<div class="tree-leaf is-muted">No columns</div>`
+          }</div>`;
+
+      const keyItems = [];
+      if (td.primaryKeys?.length) {
+        keyItems.push(
+          `<div class="tree-leaf" data-open-structure="${esc(tableName)}" title="Primary Key: ${esc(td.primaryKeys.join(", "))}">
+            <span class="key-badge pk">PK</span><span class="leaf-name">${esc(td.primaryKeys.join(", "))}</span>
+          </div>`
+        );
+      }
+      fks.forEach((fk) => {
+        keyItems.push(
+          `<div class="tree-leaf is-fk-link" data-jump-table="${esc(fk.toTable)}" title="FK ${esc(fk.constraintName || "")}: ${esc(fk.fromColumn)} → ${esc(fk.toTable)}.${esc(fk.toColumn)} (Click to open ${esc(fk.toTable)})">
+            <span class="key-badge fk">FK</span><span class="leaf-name">${esc(fk.fromColumn)}</span><span class="leaf-meta">→ ${esc(fk.toTable)}.${esc(fk.toColumn)}</span>
+          </div>`
+        );
+      });
+      refs.forEach((fk) => {
+        keyItems.push(
+          `<div class="tree-leaf is-fk-in" data-jump-table="${esc(fk.fromTable)}" title="Referenced by ${esc(fk.fromTable)}.${esc(fk.fromColumn)} → ${esc(fk.toColumn)} (Click to open ${esc(fk.fromTable)})">
+            <span class="key-badge ref">IN</span><span class="leaf-name">${esc(fk.fromTable)}</span><span class="leaf-meta">.${esc(fk.fromColumn)}</span>
+          </div>`
+        );
+      });
+      const keysListHtml = keysCollapsed
+        ? ""
+        : `<div class="tree-sub-list">${keyItems.length ? keyItems.join("") : `<div class="tree-leaf is-muted">No keys / foreign keys</div>`}</div>`;
+
+      const idxListHtml = idxCollapsed
+        ? ""
+        : `<div class="tree-sub-list">${
+            idxs.length
+              ? idxs
+                  .map((ix) => {
+                    const b = ix.primary
+                      ? `<span class="key-badge pk">PK</span>`
+                      : ix.unique
+                      ? `<span class="key-badge uniq">UQ</span>`
+                      : `<span class="key-badge idx">IX</span>`;
+                    return `<div class="tree-leaf" data-open-structure="${esc(tableName)}" title="${esc(ix.name)} (${esc((ix.columns || []).join(", "))})">
+                      ${b}<span class="leaf-name">${esc(ix.name)}</span><span class="leaf-meta">${esc((ix.columns || []).join(","))}</span>
+                    </div>`;
+                  })
+                  .join("")
+              : `<div class="tree-leaf is-muted">No indexes</div>`
+          }</div>`;
+
+      return `<div class="tree-children">
+        <div class="tree-sub-group">
+          <div class="tree-sub-head" data-exp-group="${esc(colsGrpKey)}">${colsCollapsed ? "▸" : "▾"} Columns <span class="tree-sub-cnt">${cols.length}</span></div>
+          ${colsListHtml}
+        </div>
+        <div class="tree-sub-group">
+          <div class="tree-sub-head" data-exp-group="${esc(keysGrpKey)}">${keysCollapsed ? "▸" : "▾"} Keys &amp; Relations <span class="tree-sub-cnt">${totalKeys}</span></div>
+          ${keysListHtml}
+        </div>
+        <div class="tree-sub-group">
+          <div class="tree-sub-head" data-exp-group="${esc(idxGrpKey)}">${idxCollapsed ? "▸" : "▾"} Indexes <span class="tree-sub-cnt">${idxs.length}</span></div>
+          ${idxListHtml}
+        </div>
+        <button type="button" class="tree-props-link" data-open-structure="${esc(tableName)}" title="Open full Columns, Foreign Keys, Indexes &amp; DDL inspector">⚙️ Properties &amp; DDL →</button>
+      </div>`;
+    };
+
     list.innerHTML = state.sqlTables
       .map((t, idx) => {
         const safeName = esc(t.name);
         const safeKind = esc(t.kind);
         const isView = t.kind && t.kind.toUpperCase().includes("VIEW");
         const isActive = activeMatchDb && t.name === state.sqlTable;
-        return `<div class="tree-item ${isActive ? "active" : ""}" data-table-idx="${idx}" title="${safeName} (${safeKind})">
+        const expKey = `${state.dbEngine}|${state.sqlDb}|${t.name}`;
+        const isExpanded = sqlExpandedTables.has(expKey);
+        return `<div class="tree-node" data-table-idx="${idx}">
+          <div class="tree-item ${isActive ? "active" : ""}" data-table-idx="${idx}" title="${safeName} (${safeKind}) — Click for rows · Click ▸ for columns &amp; foreign keys · Right-click for options">
+            <button type="button" class="tree-exp ${isExpanded ? "is-open" : ""}" data-exp-table="${safeName}" title="${isExpanded ? "Collapse" : "Expand"} columns, foreign keys &amp; indexes">${isExpanded ? "▾" : "▸"}</button>
             <span class="tree-label">${safeName}</span>
             ${isView ? `<span class="type-tag">VIEW</span>` : `<button class="tree-del" data-drop-table="${safeName}" title="Drop table">✕</button>`}
-          </div>`;
+          </div>
+          ${isExpanded ? renderTableTreeChildren(t.name, expKey) : ""}
+        </div>`;
       })
       .join("");
+    list.scrollTop = prevScrollTop;
   }
 
   function hideSqlPager() {
@@ -3087,6 +3616,7 @@
     if (existing && !opts.forceNew) {
       targetTab = existing;
       const wasActive = existing.id === state.activeSqlTabId;
+      existing.resultView = "data";
       if (!wasActive) {
         applyTabToDom(existing);
         if (existing.detached) focusFloatingSqlWin(floatingSqlWins.get(existing.id));
@@ -3119,6 +3649,7 @@
     targetTab.table = tableObj.name;
     targetTab.title = tableObj.name;
     targetTab.db = reqDb;
+    targetTab.resultView = "data";
     targetTab.showingAll = fetchAll;
     targetTab.page = 1;
     targetTab.columns = sqlSchemaCache.get(`${reqEngine}|${reqDb}|${tableObj.name}`) || [];
@@ -3151,6 +3682,7 @@
     const reqDb = tab.db || state.sqlDb;
     tab.db = reqDb;
     const reqSeq = ++tab.reqSeq;
+    tab.resultView = "data";
     tab.loading = true;
     if (!preservePage) {
       tab.page = 1;
@@ -5909,26 +6441,55 @@ try {
     });
 
     $("sqlTableList").addEventListener("click", async (e) => {
+      const expBtn = e.target.closest("[data-exp-table]");
+      if (expBtn) {
+        e.stopPropagation();
+        await toggleExpandTableNode(expBtn.dataset.expTable);
+        return;
+      }
+      const grpHead = e.target.closest("[data-exp-group]");
+      if (grpHead) {
+        e.stopPropagation();
+        const gk = grpHead.dataset.expGroup;
+        if (sqlCollapsedSubGroups.has(gk)) sqlCollapsedSubGroups.delete(gk);
+        else sqlCollapsedSubGroups.add(gk);
+        renderSqlTableList();
+        return;
+      }
+      const jumpLeaf = e.target.closest("[data-jump-table]");
+      if (jumpLeaf) {
+        e.stopPropagation();
+        await jumpToRelatedEntity(jumpLeaf.dataset.jumpTable, "structure");
+        return;
+      }
+      const structBtn = e.target.closest("[data-open-structure]");
+      if (structBtn) {
+        e.stopPropagation();
+        await openTableStructure(structBtn.dataset.openStructure);
+        return;
+      }
       const dropBtn = e.target.closest("[data-drop-table]");
       if (dropBtn) {
         e.stopPropagation();
         await confirmAndDropTable(dropBtn.dataset.dropTable);
         return;
       }
-      const item = e.target.closest("[data-table-idx]");
+      const item = e.target.closest(".tree-item[data-table-idx]");
       if (!item) return;
       const t = state.sqlTables[Number(item.dataset.tableIdx)];
       await selectSqlTable(t, false);
     });
 
     $("sqlTableList").addEventListener("contextmenu", (e) => {
-      const item = e.target.closest("[data-table-idx]");
+      const item = e.target.closest(".tree-item[data-table-idx]");
       if (!item) return;
       e.preventDefault();
       e.stopPropagation();
       const tblObj = state.sqlTables[Number(item.dataset.tableIdx)];
       if (!tblObj) return;
       const isView = String(tblObj.kind || "").toUpperCase().includes("VIEW");
+      const expKey = `${state.dbEngine}|${state.sqlDb}|${tblObj.name}`;
+      const isExpanded = sqlExpandedTables.has(expKey);
       const items = [
         {
           icon: "📄",
@@ -5942,9 +6503,36 @@ try {
         },
         { type: "sep" },
         {
+          icon: "🔑",
+          label: "Structure, Foreign Keys & Properties",
+          onClick: () => openTableStructure(tblObj),
+        },
+        {
+          icon: isExpanded ? "📁" : "📂",
+          label: isExpanded ? "Collapse Columns & Keys in Sidebar" : "Expand Columns & Keys in Sidebar",
+          onClick: () => toggleExpandTableNode(tblObj.name),
+        },
+        {
           icon: "🗺️",
           label: "New Database Diagram",
           onClick: () => openDatabaseDiagramTab({ engine: state.dbEngine, db: state.sqlDb, focusTable: tblObj.name }),
+        },
+        {
+          icon: "📜",
+          label: "Copy CREATE TABLE DDL",
+          onClick: async () => {
+            try {
+              const td = await ensureTableDetails(state.dbEngine, state.sqlDb, tblObj.name, false);
+              if (td?.ddl) {
+                await copyText(td.ddl);
+                toast(`Copied CREATE DDL for ${tblObj.name}`, "ok");
+              } else {
+                toast("DDL is not available for this table", "err");
+              }
+            } catch (err) {
+              toast(errMsg(err), "err");
+            }
+          },
         },
         {
           icon: "📤",
@@ -6175,7 +6763,61 @@ try {
       }, 120);
     });
 
+    if ($("sqlResultViewSeg")) {
+      $("sqlResultViewSeg").addEventListener("click", async (e) => {
+        const btn = e.target.closest("[data-sql-view]");
+        if (!btn) return;
+        const tab = getActiveSqlTab();
+        if (!tab || !tab.table) return;
+        const mode = btn.dataset.sqlView === "structure" ? "structure" : "data";
+        if (tab.resultView === mode) return;
+        tab.resultView = mode;
+        applyTabToDom(tab);
+        if (mode === "data" && !tab.result && !tab.loading) {
+          const tblObj = findSqlTableObj(tab.table);
+          if (!tab.sql && tblObj?.select) tab.sql = tblObj.select;
+          if (tab.sql) {
+            if ($("sqlEditor")) $("sqlEditor").value = tab.sql;
+            await runSqlQuery(false, false, tab.id);
+          }
+        }
+      });
+    }
+
     $("sqlResults").addEventListener("click", async (e) => {
+      const jumpBtn = e.target.closest("[data-insp-jump-table]");
+      if (jumpBtn) {
+        await jumpToRelatedEntity(jumpBtn.dataset.inspJumpTable, jumpBtn.dataset.inspJumpMode || "structure");
+        return;
+      }
+      const inspBtn = e.target.closest("[data-insp-act]");
+      if (inspBtn) {
+        const root = inspBtn.closest(".tbl-inspector");
+        const act = inspBtn.dataset.inspAct;
+        const eng = root?.dataset.inspEngine || state.dbEngine;
+        const db = root?.dataset.inspDb || state.sqlDb;
+        const tbl = root?.dataset.inspTable || state.sqlTable;
+        const tab = getActiveSqlTab();
+        if (act === "refresh" && tab) {
+          await renderSqlStructureView(tab, { forceRefresh: true });
+        } else if (act === "diagram") {
+          await openDatabaseDiagramTab({ engine: eng, db, focusTable: tbl });
+        } else if (act === "copy-ddl" || act === "editor-ddl") {
+          const td = sqlTableDetailsCache.get(`${eng}|${db}|${tbl}`);
+          if (td?.ddl) {
+            if (act === "copy-ddl") {
+              await copyText(td.ddl);
+              toast(`Copied CREATE DDL for ${tbl}`, "ok");
+            } else if ($("sqlEditor")) {
+              $("sqlEditor").value = td.ddl;
+              if (tab) tab.sql = td.ddl;
+              $("sqlEditor").focus();
+              toast(`Loaded CREATE DDL for ${tbl} into SQL editor`, "ok");
+            }
+          }
+        }
+        return;
+      }
       const btn = e.target.closest("[data-row-act]");
       if (!btn) return;
       const idx = Number(btn.dataset.rowIdx);

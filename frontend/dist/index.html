@@ -447,6 +447,12 @@
             </div>
             <div class="result-box" id="sqlResultBox">
               <div class="result-meta-bar">
+                <div class="result-view-seg" id="sqlResultViewSeg" role="tablist" aria-label="Table view mode" hidden>
+                  <button type="button" class="seg-pill active" data-sql-view="data"
+                    title="View query / table rows">📊 Rows</button>
+                  <button type="button" class="seg-pill" data-sql-view="structure"
+                    title="Inspect columns, primary keys, foreign keys, related entities, indexes &amp; table properties">🔑 Structure &amp; Keys</button>
+                </div>
                 <div class="result-meta-text" id="sqlMeta">Ready</div>
                 <div class="spacer"></div>
                 <input type="search" id="sqlRowFilter" class="input xs" placeholder="Filter visible rows..."

@@ -1355,3 +1355,136 @@ ORDER BY 2, fk.name, fkc.constraint_column_id;`
 	}
 	return out, nil
 }
+
+func mssqlTableDetails(s EngineSettings, dbName, schema, table string) (*TableDetails, error) {
+	cols, err := mssqlDescribeTable(s, dbName, schema, table)
+	if err != nil {
+		return nil, err
+	}
+	displayTable := table
+	if schema != "" && !strings.EqualFold(schema, "dbo") {
+		displayTable = schema + "." + table
+	}
+	td := &TableDetails{
+		Engine:        "mssql",
+		Database:      dbName,
+		Schema:        schema,
+		Table:         displayTable,
+		Kind:          "BASE TABLE",
+		StorageEngine: "MS SQL Server",
+		Columns:       cols,
+		PrimaryKeys:   []string{},
+		ForeignKeys:   []ForeignKeyInfo{},
+		ReferencedBy:  []ForeignKeyInfo{},
+		Indexes:       []IndexInfo{},
+	}
+	for _, c := range cols {
+		if c.IsPrimaryKey {
+			td.PrimaryKeys = append(td.PrimaryKeys, c.Name)
+		}
+	}
+
+	escObj := strings.ReplaceAll("["+strings.ReplaceAll(schema, "]", "]]")+"].["+strings.ReplaceAll(table, "]", "]]")+"]", "'", "''")
+
+	// Table metadata (kind, row count, data/index size, create date)
+	metaQ := fmt.Sprintf(`SET NOCOUNT ON;
+DECLARE @obj INT = OBJECT_ID(N'%s');
+SELECT CASE o.type WHEN 'V' THEN 'VIEW' ELSE 'BASE TABLE' END,
+       CONVERT(VARCHAR(19), o.create_date, 120),
+       ISNULL((SELECT SUM(p.row_count) FROM sys.dm_db_partition_stats p WHERE p.object_id = @obj AND p.index_id IN (0, 1)), 0),
+       ISNULL((SELECT SUM(p.used_page_count) * 8192 FROM sys.dm_db_partition_stats p WHERE p.object_id = @obj AND p.index_id IN (0, 1)), 0),
+       ISNULL((SELECT SUM(p.used_page_count) * 8192 FROM sys.dm_db_partition_stats p WHERE p.object_id = @obj AND p.index_id > 1), 0)
+FROM sys.objects o
+WHERE o.object_id = @obj;`, escObj)
+	if mRes, merr := mssqlRunQuery(s, dbName, metaQ); merr == nil && len(mRes.Rows) > 0 {
+		r := mRes.Rows[0]
+		if k := valAt(r, 0); k != "" {
+			td.Kind = k
+		}
+		td.CreateTime = valAt(r, 1)
+		td.RowEstimate, _ = strconv.ParseInt(valAt(r, 2), 10, 64)
+		td.DataBytes, _ = strconv.ParseInt(valAt(r, 3), 10, 64)
+		td.IndexBytes, _ = strconv.ParseInt(valAt(r, 4), 10, 64)
+	}
+
+	// Outgoing + Incoming FKs in one query
+	fkQ := fmt.Sprintf(`SET NOCOUNT ON;
+DECLARE @obj INT = OBJECT_ID(N'%s');
+SELECT CASE WHEN fk.parent_object_id = @obj THEN 'OUT' ELSE 'IN' END,
+       fk.name,
+       CASE WHEN ps.name = 'dbo' THEN po.name ELSE ps.name + '.' + po.name END,
+       pc.name,
+       CASE WHEN rs.name = 'dbo' THEN ro.name ELSE rs.name + '.' + ro.name END,
+       rc.name,
+       fk.update_referential_action_desc,
+       fk.delete_referential_action_desc
+FROM sys.foreign_keys fk
+INNER JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id
+INNER JOIN sys.objects po ON po.object_id = fkc.parent_object_id
+INNER JOIN sys.schemas ps ON ps.schema_id = po.schema_id
+INNER JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
+INNER JOIN sys.objects ro ON ro.object_id = fkc.referenced_object_id
+INNER JOIN sys.schemas rs ON rs.schema_id = ro.schema_id
+INNER JOIN sys.columns rc ON rc.object_id = fkc.referenced_object_id AND rc.column_id = fkc.referenced_column_id
+WHERE fk.parent_object_id = @obj OR fk.referenced_object_id = @obj
+ORDER BY fk.name, fkc.constraint_column_id;`, escObj)
+	if fkRes, ferr := mssqlRunQuery(s, dbName, fkQ); ferr == nil {
+		for _, r := range fkRes.Rows {
+			if len(r) < 6 {
+				continue
+			}
+			fk := ForeignKeyInfo{
+				ConstraintName: valAt(r, 1),
+				FromTable:      valAt(r, 2),
+				FromColumn:     valAt(r, 3),
+				ToTable:        valAt(r, 4),
+				ToColumn:       valAt(r, 5),
+				UpdateRule:     strings.ReplaceAll(valAt(r, 6), "_", " "),
+				DeleteRule:     strings.ReplaceAll(valAt(r, 7), "_", " "),
+			}
+			if valAt(r, 0) == "OUT" {
+				td.ForeignKeys = append(td.ForeignKeys, fk)
+			} else {
+				td.ReferencedBy = append(td.ReferencedBy, fk)
+			}
+		}
+	}
+
+	// Indexes
+	idxQ := fmt.Sprintf(`SET NOCOUNT ON;
+DECLARE @obj INT = OBJECT_ID(N'%s');
+SELECT ix.name,
+       CASE WHEN ix.is_unique = 1 THEN '1' ELSE '0' END,
+       CASE WHEN ix.is_primary_key = 1 THEN '1' ELSE '0' END,
+       ix.type_desc,
+       c.name
+FROM sys.indexes ix
+INNER JOIN sys.index_columns ic ON ix.object_id = ic.object_id AND ix.index_id = ic.index_id AND ic.is_included_column = 0
+INNER JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+WHERE ix.object_id = @obj AND ix.name IS NOT NULL
+ORDER BY ix.is_primary_key DESC, ix.name, ic.key_ordinal;`, escObj)
+	if idxRes, ierr := mssqlRunQuery(s, dbName, idxQ); ierr == nil {
+		idxByName := map[string]int{}
+		for _, r := range idxRes.Rows {
+			name, colName := valAt(r, 0), valAt(r, 4)
+			if name == "" || colName == "" {
+				continue
+			}
+			if pos, ok := idxByName[name]; ok {
+				td.Indexes[pos].Columns = append(td.Indexes[pos].Columns, colName)
+			} else {
+				idxByName[name] = len(td.Indexes)
+				td.Indexes = append(td.Indexes, IndexInfo{
+					Name:    name,
+					Columns: []string{colName},
+					Unique:  valAt(r, 1) == "1",
+					Primary: valAt(r, 2) == "1",
+					Type:    valAt(r, 3),
+				})
+			}
+		}
+	}
+
+	td.DDL = synthesizeTableDDL(td)
+	return td, nil
+}
