@@ -5,7 +5,13 @@
 #>
 param(
     [switch]$SkipTests,
-    [switch]$SkipVersionGen
+    [switch]$SkipVersionGen,
+    [switch]$BuildOfflineBundle,
+    [ValidateSet("full", "web", "databases", "custom")]
+    [string]$OfflinePreset = "full",
+    [string[]]$OfflineEngines = @(),
+    [string[]]$OfflinePrereqs = @("webview2", "vcredist", "localdb"),
+    [switch]$BuildInnoSetup
 )
 
 $ErrorActionPreference = "Stop"
@@ -68,7 +74,7 @@ try {
 
     if (-not $SkipTests) {
         Write-Host "==> Running tests..." -ForegroundColor Cyan
-        go test -p 1 -tags $tags -vet=off -count=1 ./internal/core ./internal/tray ./internal/winui
+        go test -p 1 -tags $tags -vet=off -count=1 ./internal/core ./internal/tray ./internal/winui ./cmd/installer
         if ($LASTEXITCODE -ne 0) { throw "go test failed" }
     }
 
@@ -143,6 +149,20 @@ try {
     Get-ChildItem "build\bin\*.exe", "dist\*", "installer\*.exe" -ErrorAction SilentlyContinue |
     Select-Object Name, @{N = "SizeMB"; E = { [math]::Round($_.Length / 1MB, 2) } }, FullName |
     Format-Table -AutoSize
+
+    if ($BuildOfflineBundle) {
+        Write-Host ""
+        Write-Host "==> Packaging Offline All-in-One Bundle (preset: $OfflinePreset)..." -ForegroundColor Cyan
+        $offlineArgs = @{
+            Preset        = $OfflinePreset
+            Prereqs       = $OfflinePrereqs
+            SkipCoreBuild = $true
+        }
+        if ($OfflineEngines.Count -gt 0) { $offlineArgs.Engines = $OfflineEngines }
+        if ($BuildInnoSetup) { $offlineArgs.BuildInnoSetup = $true }
+        & (Join-Path $RepoRoot "installer\build-offline-bundle.ps1") @offlineArgs
+        if ($LASTEXITCODE -ne 0) { throw "build-offline-bundle.ps1 failed" }
+    }
 }
 finally {
     Pop-Location

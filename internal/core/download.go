@@ -718,6 +718,9 @@ type Downloader struct {
 }
 
 func NewDownloader(p *Paths, emit func(Progress), onDone func(engine, name string)) *Downloader {
+	if emit == nil {
+		emit = func(Progress) {}
+	}
 	return &Downloader{p: p, emit: emit, onDone: onDone, active: map[string]context.CancelFunc{}}
 }
 
@@ -831,6 +834,76 @@ func (d *Downloader) InstallZip(engine, zipPath string) (string, error) {
 		d.finish(engine, version)
 	}()
 	return version, nil
+}
+
+// InstallSync installs an engine synchronously either from localZipPath (offline)
+// or by downloading rawURL (online). If the requested version is already installed,
+// it returns its folder name without error.
+func (d *Downloader) InstallSync(ctx context.Context, engine, version, rawURL, localZipPath string) (string, error) {
+	if _, err := GetEngine(engine); err != nil {
+		return "", err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	useLocal := strings.TrimSpace(localZipPath) != "" && fileExists(localZipPath)
+	if version == "" && useLocal {
+		version = parseVersion(strings.TrimSuffix(filepath.Base(localZipPath), filepath.Ext(localZipPath)))
+		if version == "" {
+			version = time.Now().Format("20060102-150405")
+		}
+	}
+	if version == "" {
+		return "", fmt.Errorf("version is required to install %s", engine)
+	}
+	name := engine + "-" + version
+	if dirExists(filepath.Join(d.p.EngineBin(engine), name)) {
+		return name, nil
+	}
+	for _, inst := range ListInstallations(d.p, engine) {
+		if strings.EqualFold(inst.Name, name) || strings.EqualFold(inst.Version, version) {
+			return inst.Name, nil
+		}
+	}
+
+	if useLocal {
+		if err := d.extract(ctx, engine, version, localZipPath); err != nil {
+			d.fail(ctx, engine, version, err)
+			return "", err
+		}
+		d.finish(engine, version)
+		return name, nil
+	}
+
+	_ = os.MkdirAll(d.p.Tmp, 0o755)
+	zipPath := filepath.Join(d.p.Tmp, fmt.Sprintf("%s-%s.zip", engine, version))
+	if dlErr := d.download(ctx, engine, version, rawURL, zipPath); dlErr != nil {
+		if engine == "apache" && ctx.Err() == nil {
+			d.emit(Progress{Engine: engine, Version: version, Phase: "extracting", Received: 1, Total: 1})
+			finalDir := filepath.Join(d.p.EngineBin("apache"), name)
+			if err := provisionPortableApache(finalDir, version); err == nil {
+				d.finish(engine, version)
+				return name, nil
+			}
+		}
+		d.fail(ctx, engine, version, dlErr)
+		return "", dlErr
+	}
+	err := d.extract(ctx, engine, version, zipPath)
+	_ = os.Remove(zipPath)
+	if err != nil {
+		if engine == "apache" && ctx.Err() == nil {
+			finalDir := filepath.Join(d.p.EngineBin("apache"), name)
+			if perr := provisionPortableApache(finalDir, version); perr == nil {
+				d.finish(engine, version)
+				return name, nil
+			}
+		}
+		d.fail(ctx, engine, version, err)
+		return "", err
+	}
+	d.finish(engine, version)
+	return name, nil
 }
 
 func (d *Downloader) fail(ctx context.Context, engine, version string, err error) {

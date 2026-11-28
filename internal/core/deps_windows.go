@@ -16,13 +16,17 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 const (
-	VCRedistX64URL        = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
-	VCRedistDocsURL       = "https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist"
-	SqlLocalDB2022URL     = "https://download.microsoft.com/download/3/8/d/38de7036-2433-4207-8eae-06e247e17b25/SqlLocalDB.msi"
-	SqlServerDownloadsURL = "https://www.microsoft.com/en-us/sql-server/sql-server-downloads"
+	WebView2BootstrapperURL   = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+	WebView2StandaloneX64URL  = "https://go.microsoft.com/fwlink/?linkid=2124701"
+	WebView2DocsURL           = "https://developer.microsoft.com/en-us/microsoft-edge/webview2/"
+	VCRedistX64URL            = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
+	VCRedistDocsURL           = "https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist"
+	SqlLocalDB2022URL         = "https://download.microsoft.com/download/3/8/d/38de7036-2433-4207-8eae-06e247e17b25/SqlLocalDB.msi"
+	SqlServerDownloadsURL     = "https://www.microsoft.com/en-us/sql-server/sql-server-downloads"
 )
 
 var vcRedistRequiredDLLs = []string{
@@ -32,8 +36,11 @@ var vcRedistRequiredDLLs = []string{
 	"MSVCP140_ATOMIC_WAIT.dll",
 }
 
-// PrereqStatus describes optional Windows OS runtimes needed by specific engines.
+// PrereqStatus describes Windows OS runtimes needed by the GUI and specific engines.
 type PrereqStatus struct {
+	WebView2          bool   `json:"webView2"`
+	WebView2URL       string `json:"webView2Url"`
+	WebView2DocsURL   string `json:"webView2DocsUrl"`
 	VCRedistX64       bool   `json:"vcRedistX64"`
 	VCRedistURL       string `json:"vcRedistUrl"`
 	VCRedistDocsURL   string `json:"vcRedistDocsUrl"`
@@ -42,7 +49,7 @@ type PrereqStatus struct {
 	SqlLocalDBDocsURL string `json:"sqlLocalDbDocsUrl"`
 }
 
-// CheckPrerequisites reports availability of Windows runtimes required by MySQL and MS SQL Server.
+// CheckPrerequisites reports availability of Windows runtimes required by the GUI, MySQL/PHP, and MS SQL Server.
 func CheckPrerequisites(p *Paths, mysqlActiveVersion string) PrereqStatus {
 	mysqlDir := ""
 	if p != nil && mysqlActiveVersion != "" {
@@ -51,6 +58,9 @@ func CheckPrerequisites(p *Paths, mysqlActiveVersion string) PrereqStatus {
 		}
 	}
 	return PrereqStatus{
+		WebView2:          HasWebView2(),
+		WebView2URL:       WebView2BootstrapperURL,
+		WebView2DocsURL:   WebView2DocsURL,
 		VCRedistX64:       HasVCRedistX64(mysqlDir),
 		VCRedistURL:       VCRedistX64URL,
 		VCRedistDocsURL:   VCRedistDocsURL,
@@ -58,6 +68,31 @@ func CheckPrerequisites(p *Paths, mysqlActiveVersion string) PrereqStatus {
 		SqlLocalDBURL:     SqlLocalDB2022URL,
 		SqlLocalDBDocsURL: SqlServerDownloadsURL,
 	}
+}
+
+// HasWebView2 checks whether the Microsoft Edge WebView2 Runtime is installed on Windows.
+func HasWebView2() bool {
+	const guid = `{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`
+	checks := []struct {
+		root registry.Key
+		path string
+	}{
+		{registry.LOCAL_MACHINE, `SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\` + guid},
+		{registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\EdgeUpdate\Clients\` + guid},
+		{registry.CURRENT_USER, `Software\Microsoft\EdgeUpdate\Clients\` + guid},
+	}
+	for _, c := range checks {
+		k, err := registry.OpenKey(c.root, c.path, registry.QUERY_VALUE)
+		if err != nil {
+			continue
+		}
+		pv, _, err := k.GetStringValue("pv")
+		k.Close()
+		if err == nil && pv != "" && pv != "0.0.0.0" {
+			return true
+		}
+	}
+	return false
 }
 
 // HasVCRedistX64 checks whether the Visual C++ 2015-2022 (x64) runtime DLLs required by
@@ -102,33 +137,62 @@ func isWindowsDLLNotFoundErr(err error) bool {
 	return strings.Contains(low, "0xc0000135") || strings.Contains(low, "-1073741515")
 }
 
-// InstallPrerequisite downloads and launches the official Microsoft installer for
-// kind ("vcredist" or "localdb") asynchronously, reporting progress via Downloader.
-func (d *Downloader) InstallPrerequisite(kind string) error {
-	kind = strings.ToLower(strings.TrimSpace(kind))
-	var verLabel, dlURL, fileName, expectedMagic, friendlyName string
-	switch kind {
-	case "vcredist":
-		verLabel = "VC++ 2015-2022 x64"
-		dlURL = VCRedistX64URL
-		fileName = "vc_redist.x64.exe"
-		expectedMagic = "MZ"
-		friendlyName = "Visual C++ 2015–2022 Redistributable (x64)"
-	case "localdb":
-		verLabel = "SQL Server 2022 LocalDB"
-		dlURL = SqlLocalDB2022URL
-		fileName = "SqlLocalDB.msi"
-		expectedMagic = "MSI"
-		friendlyName = "SQL Server 2022 Express LocalDB"
+type prereqSpec struct {
+	kind          string
+	verLabel      string
+	dlURL         string
+	fileName      string
+	expectedMagic string
+	friendlyName  string
+}
+
+func lookupPrereqSpec(kind string) (prereqSpec, error) {
+	switch strings.ToLower(strings.TrimSpace(kind)) {
+	case "webview2":
+		return prereqSpec{
+			kind:          "webview2",
+			verLabel:      "WebView2 Runtime",
+			dlURL:         WebView2BootstrapperURL,
+			fileName:      "MicrosoftEdgeWebview2Setup.exe",
+			expectedMagic: "MZ",
+			friendlyName:  "Microsoft Edge WebView2 Runtime",
+		}, nil
+	case "vcredist", "vc++", "vc":
+		return prereqSpec{
+			kind:          "vcredist",
+			verLabel:      "VC++ 2015-2022 x64",
+			dlURL:         VCRedistX64URL,
+			fileName:      "vc_redist.x64.exe",
+			expectedMagic: "MZ",
+			friendlyName:  "Visual C++ 2015–2022 Redistributable (x64)",
+		}, nil
+	case "localdb", "sqllocaldb", "mssql-localdb":
+		return prereqSpec{
+			kind:          "localdb",
+			verLabel:      "SQL Server 2022 LocalDB",
+			dlURL:         SqlLocalDB2022URL,
+			fileName:      "SqlLocalDB.msi",
+			expectedMagic: "MSI",
+			friendlyName:  "SQL Server 2022 Express LocalDB",
+		}, nil
 	default:
-		return fmt.Errorf("unknown prerequisite: %s", kind)
+		return prereqSpec{}, fmt.Errorf("unknown prerequisite: %s (expected webview2, vcredist, or localdb)", kind)
+	}
+}
+
+// InstallPrerequisite downloads and launches the official Microsoft installer for
+// kind ("webview2", "vcredist", or "localdb") asynchronously, reporting progress via Downloader.
+func (d *Downloader) InstallPrerequisite(kind string) error {
+	spec, err := lookupPrereqSpec(kind)
+	if err != nil {
+		return err
 	}
 
-	k := key(kind, verLabel)
+	k := key(spec.kind, spec.verLabel)
 	d.mu.Lock()
 	if d.active[k] != nil {
 		d.mu.Unlock()
-		return fmt.Errorf("%s installation is already in progress", friendlyName)
+		return fmt.Errorf("%s installation is already in progress", spec.friendlyName)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.active[k] = cancel
@@ -140,48 +204,80 @@ func (d *Downloader) InstallPrerequisite(kind string) error {
 			delete(d.active, k)
 			d.mu.Unlock()
 		}()
-		_ = os.MkdirAll(d.p.Tmp, 0o755)
-		dest := filepath.Join(d.p.Tmp, fileName)
-		_ = os.Remove(dest)
-
-		d.emit(Progress{Engine: kind, Version: verLabel, Phase: "downloading", Received: 0, Total: 0})
-		if err := d.downloadPrerequisiteOnce(ctx, kind, verLabel, dlURL, dest, expectedMagic); err != nil {
-			d.fail(ctx, kind, verLabel, err)
+		if err := d.installPrerequisiteWithLocal(ctx, spec, ""); err != nil {
+			d.fail(ctx, spec.kind, spec.verLabel, err)
 			return
 		}
-		defer os.Remove(dest)
-
-		d.emit(Progress{Engine: kind, Version: verLabel, Phase: "installing", Received: 1, Total: 1, Message: "Installing " + friendlyName + "..."})
-
-		var instErr error
-		if kind == "vcredist" {
-			instErr = runElevatedInstaller(ctx, dest, "/install /passive /norestart")
-		} else {
-			sysRoot := strings.TrimSpace(os.Getenv("SystemRoot"))
-			if sysRoot == "" {
-				sysRoot = `C:\Windows`
-			}
-			msiexec := filepath.Join(sysRoot, "System32", "msiexec.exe")
-			args := fmt.Sprintf(`/i "%s" /passive IACCEPTSQLLOCALDBLICENSETERMS=YES`, dest)
-			instErr = runElevatedInstaller(ctx, msiexec, args)
-		}
-		if instErr != nil {
-			d.fail(ctx, kind, verLabel, instErr)
-			return
-		}
-
-		InvalidateSystemDetectCache()
-		if kind == "localdb" {
-			if localDB := findSqlLocalDB(); localDB != "" {
-				_ = runQuiet(ctx, nil, localDB, "create", mssqlInstance)
-			}
-		}
-
-		d.emit(Progress{Engine: kind, Version: verLabel, Phase: "done", Message: friendlyName + " installed"})
 		if d.onDone != nil {
-			d.onDone(kind, verLabel)
+			d.onDone(spec.kind, spec.verLabel)
 		}
 	}()
+	return nil
+}
+
+// InstallPrerequisiteSync installs kind ("webview2", "vcredist", or "localdb") synchronously.
+// When localFilePath points to an existing file (e.g. inside an offline bundle), that installer
+// is executed offline without touching the network.
+func InstallPrerequisiteSync(ctx context.Context, p *Paths, kind, localFilePath string, emit func(Progress)) error {
+	spec, err := lookupPrereqSpec(kind)
+	if err != nil {
+		return err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dl := NewDownloader(p, emit, nil)
+	return dl.installPrerequisiteWithLocal(ctx, spec, localFilePath)
+}
+
+func (d *Downloader) installPrerequisiteWithLocal(ctx context.Context, spec prereqSpec, localFilePath string) error {
+	installerPath := strings.TrimSpace(localFilePath)
+	useLocal := installerPath != "" && fileExists(installerPath)
+	if useLocal {
+		if err := validateInstallerBinary(installerPath, spec.expectedMagic); err != nil {
+			return fmt.Errorf("invalid local %s installer (%s): %w", spec.friendlyName, filepath.Base(installerPath), err)
+		}
+	} else {
+		_ = os.MkdirAll(d.p.Tmp, 0o755)
+		dest := filepath.Join(d.p.Tmp, spec.fileName)
+		_ = os.Remove(dest)
+		d.emit(Progress{Engine: spec.kind, Version: spec.verLabel, Phase: "downloading", Received: 0, Total: 0})
+		if err := d.downloadPrerequisiteOnce(ctx, spec.kind, spec.verLabel, spec.dlURL, dest, spec.expectedMagic); err != nil {
+			return err
+		}
+		defer os.Remove(dest)
+		installerPath = dest
+	}
+
+	d.emit(Progress{Engine: spec.kind, Version: spec.verLabel, Phase: "installing", Received: 1, Total: 1, Message: "Installing " + spec.friendlyName + "..."})
+
+	var instErr error
+	switch spec.kind {
+	case "webview2":
+		instErr = runElevatedInstaller(ctx, installerPath, "/silent /install")
+	case "vcredist":
+		instErr = runElevatedInstaller(ctx, installerPath, "/install /passive /norestart")
+	case "localdb":
+		sysRoot := strings.TrimSpace(os.Getenv("SystemRoot"))
+		if sysRoot == "" {
+			sysRoot = `C:\Windows`
+		}
+		msiexec := filepath.Join(sysRoot, "System32", "msiexec.exe")
+		args := fmt.Sprintf(`/i "%s" /passive IACCEPTSQLLOCALDBLICENSETERMS=YES`, installerPath)
+		instErr = runElevatedInstaller(ctx, msiexec, args)
+	}
+	if instErr != nil {
+		return instErr
+	}
+
+	InvalidateSystemDetectCache()
+	if spec.kind == "localdb" {
+		if localDB := findSqlLocalDB(); localDB != "" {
+			_ = runQuiet(ctx, nil, localDB, "create", mssqlInstance)
+		}
+	}
+
+	d.emit(Progress{Engine: spec.kind, Version: spec.verLabel, Phase: "done", Message: spec.friendlyName + " installed"})
 	return nil
 }
 

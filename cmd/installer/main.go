@@ -5,6 +5,7 @@ package main
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
+	"dariusdb/internal/core"
 	"dariusdb/internal/tray"
 	"dariusdb/internal/winui"
 )
@@ -77,6 +79,10 @@ func main() {
 	fixPorts := true
 	autoStart := false
 	noDesktop := false
+	offlineDirArg := ""
+	enginesArg := ""
+	prereqsArg := ""
+	installPrereqsFlag := false
 
 	for _, a := range os.Args[1:] {
 		low := strings.ToLower(a)
@@ -97,10 +103,23 @@ func main() {
 			autoStart = true
 		case low == "--no-desktop":
 			noDesktop = true
+		case low == "--install-prereqs":
+			installPrereqsFlag = true
 		case strings.HasPrefix(low, "--dir="):
 			installDir = strings.Trim(a[6:], `"`)
+		case strings.HasPrefix(low, "--offline-dir="):
+			offlineDirArg = strings.Trim(a[14:], `"`)
+		case strings.HasPrefix(low, "--engines="):
+			enginesArg = strings.Trim(a[10:], `"`)
+		case strings.HasPrefix(low, "--prereqs="):
+			prereqsArg = strings.Trim(a[10:], `"`)
 		}
 	}
+
+	selfExe, _ := os.Executable()
+	bundle := discoverOfflineBundle(offlineDirArg, selfExe)
+	wiz.bundle = bundle
+	wiz.engineOpts = buildEngineOptions(bundle)
 
 	// 2. Check if Darius DB is already installed on this computer to prevent double installation (or offer 1-click upgrade!)
 	if !forceUpdate {
@@ -176,6 +195,11 @@ func main() {
 	}
 
 	if silent {
+		selectedEngines := parseEngineListArg(enginesArg, bundle)
+		selectedPrereqs := parsePrereqListArg(prereqsArg)
+		if installPrereqsFlag && len(selectedPrereqs) == 0 {
+			selectedPrereqs = resolveRequiredPrereqs(core.CheckPrerequisites(nil, ""), selectedEngines)
+		}
 		opts := installOptions{
 			dir:          installDir,
 			desktop:      !noDesktop,
@@ -185,8 +209,12 @@ func main() {
 			repair:       repairMode,
 			fixPorts:     fixPorts,
 			resetConfigs: resetConfigs,
+			prereqs:      selectedPrereqs,
+			engines:      selectedEngines,
+			bundle:       bundle,
 		}
-		if err := performInstall(opts, nil); err != nil {
+		if _, err := performInstall(context.Background(), opts, nil, nil); err != nil {
+			fmt.Fprintln(os.Stderr, "Setup error:", err)
 			os.Exit(1)
 		}
 		return
@@ -206,6 +234,9 @@ type installOptions struct {
 	repair       bool
 	fixPorts     bool
 	resetConfigs bool
+	prereqs      []string
+	engines      []string
+	bundle       *offlineBundle
 }
 
 // ---------------------------------------------------------------- Win32 Wizard GUI
@@ -220,7 +251,6 @@ const (
 	wsTabStop     = 0x00010000
 	wsBorder      = 0x00800000
 	wsVScroll     = 0x00200000
-	wsDisabled    = 0x08000000
 
 	wsExClientEdge = 0x00000200
 
@@ -246,6 +276,7 @@ const (
 	wmUser         = 0x0400
 	wmInstStep     = wmUser + 10
 	wmInstDone     = wmUser + 11
+	wmInstTick     = wmUser + 12
 
 	bmGetCheck = 0x00F0
 	bmSetCheck = 0x00F1
@@ -256,9 +287,9 @@ const (
 	pbmSetRange32 = wmUser + 6
 	pbmSetPos     = wmUser + 2
 
-	emSetSel        = 0x00B1
-	emReplaceSel    = 0x00C2
-	emScrollCaret   = 0x00B7
+	emSetSel      = 0x00B1
+	emReplaceSel  = 0x00C2
+	emScrollCaret = 0x00B7
 
 	swHide = 0
 	swShow = 5
@@ -277,8 +308,19 @@ const (
 	idChkBoot     = 306
 	idChkFixPorts = 307
 	idChkResetCfg = 308
-	idChkLaunch   = 501
-	idChkGuide    = 502
+
+	idBtnRecheck        = 401
+	idChkPrereqWebView2 = 402
+	idChkPrereqVCRedist = 403
+	idChkPrereqLocalDB  = 404
+	idChkEngineBase     = 410 // 410..417
+	idBtnPresetLite     = 420
+	idBtnPresetWeb      = 421
+	idBtnPresetAll      = 422
+	idBtnPresetOffline  = 423
+
+	idChkLaunch = 501
+	idChkGuide  = 502
 )
 
 var (
@@ -287,28 +329,28 @@ var (
 	gdi32    = windows.NewLazySystemDLL("gdi32.dll")
 	comctl32 = windows.NewLazySystemDLL("comctl32.dll")
 
-	procGetModuleHandleW       = kernel32.NewProc("GetModuleHandleW")
-	procInitCommonControlsEx   = comctl32.NewProc("InitCommonControlsEx")
-	procRegisterClassExW       = user32.NewProc("RegisterClassExW")
-	procCreateWindowExW        = user32.NewProc("CreateWindowExW")
-	procDefWindowProcW         = user32.NewProc("DefWindowProcW")
-	procDestroyWindow          = user32.NewProc("DestroyWindow")
-	procShowWindow             = user32.NewProc("ShowWindow")
-	procEnableWindow           = user32.NewProc("EnableWindow")
-	procSetWindowTextW         = user32.NewProc("SetWindowTextW")
-	procGetWindowTextW         = user32.NewProc("GetWindowTextW")
-	procGetWindowTextLengthW   = user32.NewProc("GetWindowTextLengthW")
-	procSendMessageW           = user32.NewProc("SendMessageW")
-	procPostMessageW           = user32.NewProc("PostMessageW")
-	procGetMessageW            = user32.NewProc("GetMessageW")
-	procTranslateMessage       = user32.NewProc("TranslateMessage")
-	procDispatchMessageW       = user32.NewProc("DispatchMessageW")
-	procPostQuitMessage        = user32.NewProc("PostQuitMessage")
-	procGetSystemMetrics       = user32.NewProc("GetSystemMetrics")
-	procCreateIconFromResEx    = user32.NewProc("CreateIconFromResourceEx")
-	procCreateFontW            = gdi32.NewProc("CreateFontW")
-	procSetBkMode              = gdi32.NewProc("SetBkMode")
-	procGetSysColorBrush       = user32.NewProc("GetSysColorBrush")
+	procGetModuleHandleW     = kernel32.NewProc("GetModuleHandleW")
+	procInitCommonControlsEx = comctl32.NewProc("InitCommonControlsEx")
+	procRegisterClassExW     = user32.NewProc("RegisterClassExW")
+	procCreateWindowExW      = user32.NewProc("CreateWindowExW")
+	procDefWindowProcW       = user32.NewProc("DefWindowProcW")
+	procDestroyWindow        = user32.NewProc("DestroyWindow")
+	procShowWindow           = user32.NewProc("ShowWindow")
+	procEnableWindow         = user32.NewProc("EnableWindow")
+	procSetWindowTextW       = user32.NewProc("SetWindowTextW")
+	procGetWindowTextW       = user32.NewProc("GetWindowTextW")
+	procGetWindowTextLengthW = user32.NewProc("GetWindowTextLengthW")
+	procSendMessageW         = user32.NewProc("SendMessageW")
+	procPostMessageW         = user32.NewProc("PostMessageW")
+	procGetMessageW          = user32.NewProc("GetMessageW")
+	procTranslateMessage     = user32.NewProc("TranslateMessage")
+	procDispatchMessageW     = user32.NewProc("DispatchMessageW")
+	procPostQuitMessage      = user32.NewProc("PostQuitMessage")
+	procGetSystemMetrics     = user32.NewProc("GetSystemMetrics")
+	procCreateIconFromResEx  = user32.NewProc("CreateIconFromResourceEx")
+	procCreateFontW          = gdi32.NewProc("CreateFontW")
+	procSetBkMode            = gdi32.NewProc("SetBkMode")
+	procGetSysColorBrush     = user32.NewProc("GetSysColorBrush")
 )
 
 type initCommonControlsEx struct {
@@ -343,20 +385,25 @@ type msg struct {
 }
 
 type wizardState struct {
-	hwnd       syscall.Handle
-	hInst      syscall.Handle
-	hIcon48    syscall.Handle
-	hIconSm    syscall.Handle
-	fontTitle  syscall.Handle
-	fontBold   syscall.Handle
-	fontUI     syscall.Handle
-	fontMono   syscall.Handle
-	page         int // 1..4
+	hwnd         syscall.Handle
+	hInst        syscall.Handle
+	hIcon48      syscall.Handle
+	hIconSm      syscall.Handle
+	fontTitle    syscall.Handle
+	fontBold     syscall.Handle
+	fontUI       syscall.Handle
+	fontMono     syscall.Handle
+	page         int // 1..5
 	installing   bool
 	repairMode   bool
 	fixPorts     bool
 	resetConfigs bool
 	finalDir     string
+
+	bundle        *offlineBundle
+	engineOpts    []engineOption
+	prereqStatus  core.PrereqStatus
+	p3Initialized bool
 
 	// Header
 	lblTitle    syscall.Handle
@@ -379,26 +426,45 @@ type wizardState struct {
 	p2ChkFixPorts syscall.Handle
 	p2ChkResetCfg syscall.Handle
 
-	// Page 3: Installing Progress
-	p3Status   syscall.Handle
-	p3Progress syscall.Handle
-	p3LogBox   syscall.Handle
+	// Page 3: System Requirements & Database Components
+	p3Banner        syscall.Handle
+	p3LblPrereq     syscall.Handle
+	p3BtnRecheck    syscall.Handle
+	p3ChkWebView2   syscall.Handle
+	p3ChkVCRedist   syscall.Handle
+	p3ChkLocalDB    syscall.Handle
+	p3Divider       syscall.Handle
+	p3LblEngines    syscall.Handle
+	p3EngineChecks  []syscall.Handle
+	p3BtnLite       syscall.Handle
+	p3BtnWeb        syscall.Handle
+	p3BtnAll        syscall.Handle
+	p3BtnOffline    syscall.Handle
+	p3SummaryLabel  syscall.Handle
 
-	// Page 4: Finish
-	p4DoneTitle syscall.Handle
-	p4Summary   syscall.Handle
-	p4ChkLaunch syscall.Handle
-	p4ChkGuide  syscall.Handle
+	// Page 4: Installing Progress
+	p4Status   syscall.Handle
+	p4Progress syscall.Handle
+	p4LogBox   syscall.Handle
+
+	// Page 5: Finish
+	p5DoneTitle syscall.Handle
+	p5Summary   syscall.Handle
+	p5ChkLaunch syscall.Handle
+	p5ChkGuide  syscall.Handle
 
 	// Bottom buttons
 	btnBack   syscall.Handle
 	btnNext   syscall.Handle
 	btnCancel syscall.Handle
 
-	mu      sync.Mutex
-	stepMsg string
-	stepPct int
-	errText string
+	mu         sync.Mutex
+	stepMsg    string
+	stepPct    int
+	tickMsg    string
+	tickPct    int
+	errText    string
+	compResult componentInstallResult
 }
 
 var wiz = &wizardState{finalDir: defaultDir}
@@ -453,6 +519,9 @@ func createCtrl(exStyle uint32, class, text string, style uint32, x, y, w, h int
 }
 
 func showCtrl(h syscall.Handle, vis bool) {
+	if h == 0 {
+		return
+	}
 	if vis {
 		procShowWindow.Call(uintptr(h), swShow)
 	} else {
@@ -461,10 +530,16 @@ func showCtrl(h syscall.Handle, vis bool) {
 }
 
 func setText(h syscall.Handle, s string) {
+	if h == 0 {
+		return
+	}
 	procSetWindowTextW.Call(uintptr(h), uintptr(unsafe.Pointer(u16(s))))
 }
 
 func getText(h syscall.Handle) string {
+	if h == 0 {
+		return ""
+	}
 	n, _, _ := procGetWindowTextLengthW.Call(uintptr(h))
 	buf := make([]uint16, n+2)
 	procGetWindowTextW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), n+1)
@@ -472,11 +547,17 @@ func getText(h syscall.Handle) string {
 }
 
 func isChecked(h syscall.Handle) bool {
+	if h == 0 {
+		return false
+	}
 	r, _, _ := procSendMessageW.Call(uintptr(h), bmGetCheck, 0, 0)
 	return r == bstChecked
 }
 
 func setChecked(h syscall.Handle, checked bool) {
+	if h == 0 {
+		return
+	}
 	v := uintptr(0)
 	if checked {
 		v = bstChecked
@@ -499,7 +580,7 @@ func runWizardGUI() {
 	wiz.hIcon48 = makeIcon(48)
 	wiz.hIconSm = makeIcon(32)
 	wiz.fontTitle = makeFont(-18, 700, "Segoe UI")
-	wiz.fontBold = makeFont(-14, 600, "Segoe UI")
+	wiz.fontBold = makeFont(-13, 600, "Segoe UI")
 	wiz.fontUI = makeFont(-13, 400, "Segoe UI")
 	wiz.fontMono = makeFont(-12, 400, "Consolas")
 
@@ -515,7 +596,7 @@ func runWizardGUI() {
 	}
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
 
-	const winW, winH = 560, 430
+	const winW, winH = 620, 510
 	scrW, _, _ := procGetSystemMetrics.Call(0)
 	scrH, _, _ := procGetSystemMetrics.Call(1)
 	posX := (int(scrW) - winW) / 2
@@ -550,20 +631,20 @@ func buildWizardControls(hwnd syscall.Handle) {
 	if wiz.hIcon48 != 0 {
 		procSendMessageW.Call(uintptr(icoCtrl), stmSetIcon, uintptr(wiz.hIcon48), 0)
 	}
-	wiz.lblTitle = createCtrl(0, "STATIC", appFullTitle+" Setup", wsVisible, 78, 14, 450, 24, hwnd, 0, wiz.fontTitle)
-	wiz.lblSubtitle = createCtrl(0, "STATIC", "Created by Darius Cumpio · MIT Open Source", wsVisible, 78, 40, 450, 20, hwnd, 0, wiz.fontUI)
-	createCtrl(0, "STATIC", "", wsVisible|ssEtchedHorz, 0, 70, 560, 2, hwnd, 0, 0)
+	wiz.lblTitle = createCtrl(0, "STATIC", appFullTitle+" Setup", wsVisible, 78, 14, 510, 24, hwnd, 0, wiz.fontTitle)
+	wiz.lblSubtitle = createCtrl(0, "STATIC", "Created by Darius Cumpio · MIT Open Source", wsVisible, 78, 40, 510, 20, hwnd, 0, wiz.fontUI)
+	createCtrl(0, "STATIC", "", wsVisible|ssEtchedHorz, 0, 70, 620, 2, hwnd, 0, 0)
 
 	// ---- Page 1: Welcome & License ----
 	wiz.p1Intro = createCtrl(0, "STATIC",
 		"Welcome to the Darius DB (Lite Version 0.1.6) Setup Wizard.\r\n"+
-			"Manage MariaDB, MySQL, PostgreSQL, MS SQL Server & Redis with built-in Terminal and Developer CLI.",
-		0, 22, 84, 505, 38, hwnd, 0, wiz.fontUI)
+			"Manage MariaDB, MySQL, PostgreSQL, MS SQL Server, Redis, Apache, PHP & Mailpit with built-in Terminal and CLI.",
+		0, 22, 84, 566, 38, hwnd, 0, wiz.fontUI)
 	wiz.p1LicBox = createCtrl(wsExClientEdge, "EDIT", mitLicenseText,
 		wsBorder|wsVScroll|esMultiline|esAutoVScroll|esReadOnly,
-		22, 126, 502, 165, hwnd, 0, wiz.fontMono)
+		22, 130, 566, 232, hwnd, 0, wiz.fontMono)
 	wiz.p1Accept = createCtrl(0, "BUTTON", "I accept the terms in the MIT License Agreement",
-		wsTabStop|bsAutoCheckBox, 22, 300, 460, 22, hwnd, idChkAccept, wiz.fontBold)
+		wsTabStop|bsAutoCheckBox, 22, 372, 500, 24, hwnd, idChkAccept, wiz.fontBold)
 	setChecked(wiz.p1Accept, true)
 
 	// ---- Page 2: Destination & Options ----
@@ -572,72 +653,296 @@ func buildWizardControls(hwnd syscall.Handle) {
 		dirLabel = "Existing Installation Folder (locked for Repair — double install disabled):"
 	}
 	wiz.p2LblDir = createCtrl(0, "STATIC", dirLabel,
-		0, 22, 88, 480, 20, hwnd, 0, wiz.fontBold)
+		0, 22, 88, 560, 20, hwnd, 0, wiz.fontBold)
 	wiz.p2EditDir = createCtrl(wsExClientEdge, "EDIT", wiz.finalDir,
-		wsTabStop|wsBorder|esAutoHScroll, 22, 112, 396, 26, hwnd, idEditDir, wiz.fontUI)
+		wsTabStop|wsBorder|esAutoHScroll, 22, 112, 458, 26, hwnd, idEditDir, wiz.fontUI)
 	wiz.p2BtnBrw = createCtrl(0, "BUTTON", "Browse...",
-		wsTabStop|bsPushButton, 426, 111, 96, 28, hwnd, idBtnBrowse, wiz.fontUI)
+		wsTabStop|bsPushButton, 488, 111, 100, 28, hwnd, idBtnBrowse, wiz.fontUI)
 	if wiz.repairMode {
 		procEnableWindow.Call(uintptr(wiz.p2EditDir), 0)
 		procEnableWindow.Call(uintptr(wiz.p2BtnBrw), 0)
 	}
 
 	wiz.p2LblOpt = createCtrl(0, "STATIC", "Shortcuts & Developer Integration:",
-		0, 22, 150, 480, 18, hwnd, 0, wiz.fontBold)
+		0, 22, 152, 560, 20, hwnd, 0, wiz.fontBold)
 	wiz.p2ChkDesk = createCtrl(0, "BUTTON", "Create / Repair Desktop shortcut",
-		wsTabStop|bsAutoCheckBox, 26, 174, 480, 20, hwnd, idChkDesktop, wiz.fontUI)
+		wsTabStop|bsAutoCheckBox, 26, 178, 550, 22, hwnd, idChkDesktop, wiz.fontUI)
 	wiz.p2ChkMenu = createCtrl(0, "BUTTON", "Create / Repair Start Menu shortcuts (Darius DB, Terminal, Repair All, Uninstall)",
-		wsTabStop|bsAutoCheckBox, 26, 198, 495, 20, hwnd, idChkStartMnu, wiz.fontUI)
+		wsTabStop|bsAutoCheckBox, 26, 204, 550, 22, hwnd, idChkStartMnu, wiz.fontUI)
 	wiz.p2ChkPath = createCtrl(0, "BUTTON", "Add 'darius' CLI & DB tools to Windows PATH (Visual Studio & VS Code)",
-		wsTabStop|bsAutoCheckBox, 26, 222, 495, 20, hwnd, idChkPath, wiz.fontUI)
+		wsTabStop|bsAutoCheckBox, 26, 230, 550, 22, hwnd, idChkPath, wiz.fontUI)
 	wiz.p2ChkBoot = createCtrl(0, "BUTTON", "Start Darius DB automatically when Windows signs in (minimized to tray)",
-		wsTabStop|bsAutoCheckBox, 26, 246, 495, 20, hwnd, idChkBoot, wiz.fontUI)
+		wsTabStop|bsAutoCheckBox, 26, 256, 550, 22, hwnd, idChkBoot, wiz.fontUI)
 	wiz.p2ChkFixPorts = createCtrl(0, "BUTTON", "Repair All: Auto-reassign ports blocked by external programs & run deep LocalDB fix",
-		wsTabStop|bsAutoCheckBox, 26, 272, 505, 20, hwnd, idChkFixPorts, wiz.fontUI)
+		wsTabStop|bsAutoCheckBox, 26, 286, 555, 22, hwnd, idChkFixPorts, wiz.fontUI)
 	wiz.p2ChkResetCfg = createCtrl(0, "BUTTON", "Reset engine configuration files (etc/*) to clean defaults (backs up to .bak)",
-		wsTabStop|bsAutoCheckBox, 26, 296, 505, 20, hwnd, idChkResetCfg, wiz.fontUI)
+		wsTabStop|bsAutoCheckBox, 26, 312, 555, 22, hwnd, idChkResetCfg, wiz.fontUI)
 	setChecked(wiz.p2ChkDesk, true)
 	setChecked(wiz.p2ChkMenu, true)
 	setChecked(wiz.p2ChkPath, true)
 	setChecked(wiz.p2ChkFixPorts, wiz.fixPorts)
 	setChecked(wiz.p2ChkResetCfg, wiz.resetConfigs)
 
-	// ---- Page 3: Installing... ----
-	wiz.p3Status = createCtrl(0, "STATIC", "Preparing installation...",
-		0, 22, 86, 502, 20, hwnd, 0, wiz.fontBold)
-	wiz.p3Progress = createCtrl(0, "msctls_progress32", "",
-		0, 22, 110, 502, 24, hwnd, 0, 0)
-	procSendMessageW.Call(uintptr(wiz.p3Progress), pbmSetRange32, 0, 100)
-	wiz.p3LogBox = createCtrl(wsExClientEdge, "EDIT", "",
-		wsBorder|wsVScroll|esMultiline|esAutoVScroll|esReadOnly,
-		22, 144, 502, 176, hwnd, 0, wiz.fontMono)
+	// ---- Page 3: System Requirements & Database Components ----
+	wiz.p3Banner = createCtrl(0, "STATIC", "",
+		0, 22, 80, 566, 20, hwnd, 0, wiz.fontUI)
+	wiz.p3LblPrereq = createCtrl(0, "STATIC", "System Requirements (Detected on this PC):",
+		0, 22, 106, 450, 20, hwnd, 0, wiz.fontBold)
+	wiz.p3BtnRecheck = createCtrl(0, "BUTTON", "Re-check",
+		wsTabStop|bsPushButton, 488, 102, 100, 24, hwnd, idBtnRecheck, wiz.fontUI)
 
-	// ---- Page 4: Completed ----
+	wiz.p3ChkWebView2 = createCtrl(0, "BUTTON", "Microsoft Edge WebView2 Runtime — checking...",
+		wsTabStop|bsAutoCheckBox, 26, 130, 562, 21, hwnd, idChkPrereqWebView2, wiz.fontUI)
+	wiz.p3ChkVCRedist = createCtrl(0, "BUTTON", "Visual C++ 2015–2022 Redistributable (x64) — checking...",
+		wsTabStop|bsAutoCheckBox, 26, 154, 562, 21, hwnd, idChkPrereqVCRedist, wiz.fontUI)
+	wiz.p3ChkLocalDB = createCtrl(0, "BUTTON", "SQL Server 2022 Express LocalDB — checking...",
+		wsTabStop|bsAutoCheckBox, 26, 178, 562, 21, hwnd, idChkPrereqLocalDB, wiz.fontUI)
+
+	wiz.p3Divider = createCtrl(0, "STATIC", "", ssEtchedHorz, 22, 206, 566, 2, hwnd, 0, 0)
+	wiz.p3LblEngines = createCtrl(0, "STATIC", "Database & Web Engines to Pre-Install (Optional — uncheck all for fast Lite install):",
+		0, 22, 214, 566, 20, hwnd, 0, wiz.fontBold)
+
+	wiz.p3EngineChecks = make([]syscall.Handle, len(wiz.engineOpts))
+	for i, opt := range wiz.engineOpts {
+		col := i / 4
+		row := i % 4
+		x := 26 + col*284
+		y := 240 + row*26
+		h := createCtrl(0, "BUTTON", formatEngineCheckLabel(opt),
+			wsTabStop|bsAutoCheckBox, x, y, 278, 22, hwnd, uintptr(idChkEngineBase+i), wiz.fontUI)
+		wiz.p3EngineChecks[i] = h
+	}
+
+	wiz.p3BtnLite = createCtrl(0, "BUTTON", "Lite Only (None)",
+		wsTabStop|bsPushButton, 22, 350, 132, 25, hwnd, idBtnPresetLite, wiz.fontUI)
+	wiz.p3BtnWeb = createCtrl(0, "BUTTON", "Web + MariaDB",
+		wsTabStop|bsPushButton, 162, 350, 132, 25, hwnd, idBtnPresetWeb, wiz.fontUI)
+	wiz.p3BtnAll = createCtrl(0, "BUTTON", "Select All",
+		wsTabStop|bsPushButton, 302, 350, 108, 25, hwnd, idBtnPresetAll, wiz.fontUI)
+	wiz.p3BtnOffline = createCtrl(0, "BUTTON", "Offline Bundle",
+		wsTabStop|bsPushButton, 418, 350, 132, 25, hwnd, idBtnPresetOffline, wiz.fontUI)
+	wiz.p3SummaryLabel = createCtrl(0, "STATIC", "",
+		0, 22, 384, 566, 22, hwnd, 0, wiz.fontBold)
+
+	// ---- Page 4: Installing... ----
+	wiz.p4Status = createCtrl(0, "STATIC", "Preparing installation...",
+		0, 22, 86, 566, 22, hwnd, 0, wiz.fontBold)
+	wiz.p4Progress = createCtrl(0, "msctls_progress32", "",
+		0, 22, 112, 566, 24, hwnd, 0, 0)
+	procSendMessageW.Call(uintptr(wiz.p4Progress), pbmSetRange32, 0, 100)
+	wiz.p4LogBox = createCtrl(wsExClientEdge, "EDIT", "",
+		wsBorder|wsVScroll|esMultiline|esAutoVScroll|esReadOnly,
+		22, 146, 566, 256, hwnd, 0, wiz.fontMono)
+
+	// ---- Page 5: Completed ----
 	doneHeadline := "Darius DB (Lite Version 0.1.6) has been installed!"
 	if wiz.repairMode {
 		doneHeadline = "Darius DB (Lite Version 0.1.6) has been repaired!"
 	}
-	wiz.p4DoneTitle = createCtrl(0, "STATIC", doneHeadline,
-		0, 22, 92, 500, 24, hwnd, 0, wiz.fontTitle)
-	wiz.p4Summary = createCtrl(0, "STATIC", "",
-		0, 22, 126, 500, 96, hwnd, 0, wiz.fontUI)
-	wiz.p4ChkLaunch = createCtrl(0, "BUTTON", "Launch Darius DB (Lite Version 0.1.6) now",
-		wsTabStop|bsAutoCheckBox, 26, 236, 460, 24, hwnd, idChkLaunch, wiz.fontBold)
-	wiz.p4ChkGuide = createCtrl(0, "BUTTON", "Open Step-by-Step User Guide (GUIDE.md)",
-		wsTabStop|bsAutoCheckBox, 26, 266, 460, 24, hwnd, idChkGuide, wiz.fontUI)
-	setChecked(wiz.p4ChkLaunch, true)
+	wiz.p5DoneTitle = createCtrl(0, "STATIC", doneHeadline,
+		0, 22, 90, 566, 26, hwnd, 0, wiz.fontTitle)
+	wiz.p5Summary = createCtrl(0, "STATIC", "",
+		0, 22, 124, 566, 158, hwnd, 0, wiz.fontUI)
+	wiz.p5ChkLaunch = createCtrl(0, "BUTTON", "Launch Darius DB (Lite Version 0.1.6) now",
+		wsTabStop|bsAutoCheckBox, 26, 294, 520, 24, hwnd, idChkLaunch, wiz.fontBold)
+	wiz.p5ChkGuide = createCtrl(0, "BUTTON", "Open Step-by-Step User Guide (GUIDE.md)",
+		wsTabStop|bsAutoCheckBox, 26, 324, 520, 24, hwnd, idChkGuide, wiz.fontUI)
+	setChecked(wiz.p5ChkLaunch, true)
 
 	// Bottom divider & navigation buttons
-	createCtrl(0, "STATIC", "", wsVisible|ssEtchedHorz, 0, 336, 560, 2, hwnd, 0, 0)
-	wiz.btnBack = createCtrl(0, "BUTTON", "< Back", wsVisible|wsTabStop|bsPushButton, 244, 350, 90, 30, hwnd, idBtnBack, wiz.fontUI)
-	wiz.btnNext = createCtrl(0, "BUTTON", "Next >", wsVisible|wsTabStop|bsDefPushBtn, 340, 350, 90, 30, hwnd, idBtnNext, wiz.fontBold)
-	wiz.btnCancel = createCtrl(0, "BUTTON", "Cancel", wsVisible|wsTabStop|bsPushButton, 436, 350, 90, 30, hwnd, idBtnCancel, wiz.fontUI)
+	createCtrl(0, "STATIC", "", wsVisible|ssEtchedHorz, 0, 414, 620, 2, hwnd, 0, 0)
+	wiz.btnBack = createCtrl(0, "BUTTON", "< Back", wsVisible|wsTabStop|bsPushButton, 294, 428, 92, 30, hwnd, idBtnBack, wiz.fontUI)
+	wiz.btnNext = createCtrl(0, "BUTTON", "Next >", wsVisible|wsTabStop|bsDefPushBtn, 394, 428, 96, 30, hwnd, idBtnNext, wiz.fontBold)
+	wiz.btnCancel = createCtrl(0, "BUTTON", "Cancel", wsVisible|wsTabStop|bsPushButton, 498, 428, 92, 30, hwnd, idBtnCancel, wiz.fontUI)
+
+	refreshRequirementsPage(true)
 
 	if wiz.repairMode {
 		setText(wiz.lblTitle, appFullTitle+" Repair")
 		showWizardPage(2)
 	} else {
 		showWizardPage(1)
+	}
+}
+
+func formatEngineCheckLabel(opt engineOption) string {
+	ver := opt.CatalogVersion
+	if opt.OfflinePath != "" && opt.OfflineVersion != "" {
+		ver = opt.OfflineVersion
+	}
+	if opt.OfflinePath != "" {
+		return fmt.Sprintf("%s %s [Offline %d MB]", opt.DisplayName, ver, opt.OfflineSizeMB)
+	}
+	if ver != "" {
+		return fmt.Sprintf("%s %s (~%d MB)", opt.DisplayName, ver, opt.DefaultSizeMB)
+	}
+	return fmt.Sprintf("%s (~%d MB)", opt.DisplayName, opt.DefaultSizeMB)
+}
+
+func refreshRequirementsPage(applyDefaults bool) {
+	core.InvalidateSystemDetectCache()
+	pr := core.CheckPrerequisites(nil, "")
+	wiz.prereqStatus = pr
+
+	if wiz.bundle != nil && wiz.bundle.HasAny() {
+		setText(wiz.p3Banner, fmt.Sprintf("Offline bundle detected (%d engine(s), %d runtime(s)) — installs with zero internet!",
+			len(wiz.bundle.Engines), len(wiz.bundle.Prereqs)))
+	} else {
+		setText(wiz.p3Banner, "Online mode — select engines to download during setup, or uncheck all for a fast Lite install.")
+	}
+
+	configurePrereqCheck := func(h syscall.Handle, installed bool, name, usedBy string, offlineFile string, approxMB int, defaultCheckIfMissing bool) {
+		if installed {
+			setText(h, fmt.Sprintf("%s — Installed ✓", name))
+			setChecked(h, false)
+			procEnableWindow.Call(uintptr(h), 0)
+			return
+		}
+		procEnableWindow.Call(uintptr(h), 1)
+		if offlineFile != "" {
+			setText(h, fmt.Sprintf("%s — Missing ⚠ [Offline Ready — %s]", name, usedBy))
+		} else {
+			setText(h, fmt.Sprintf("%s — Missing ⚠ (~%d MB download — %s)", name, approxMB, usedBy))
+		}
+		if applyDefaults {
+			setChecked(h, defaultCheckIfMissing)
+		}
+	}
+
+	wvOffline := ""
+	vcOffline := ""
+	ldbOffline := ""
+	if wiz.bundle != nil {
+		wvOffline = wiz.bundle.Prereqs["webview2"]
+		vcOffline = wiz.bundle.Prereqs["vcredist"]
+		ldbOffline = wiz.bundle.Prereqs["localdb"]
+	}
+
+	configurePrereqCheck(wiz.p3ChkWebView2, pr.WebView2, "Microsoft Edge WebView2 Runtime", "Required for GUI", wvOffline, 2, true)
+	configurePrereqCheck(wiz.p3ChkVCRedist, pr.VCRedistX64, "Visual C++ 2015–2022 Redistributable (x64)", "For MySQL / Apache / PHP", vcOffline, 25, vcOffline != "")
+	configurePrereqCheck(wiz.p3ChkLocalDB, pr.SqlLocalDB, "SQL Server 2022 Express LocalDB", "For local MS SQL Server", ldbOffline, 55, ldbOffline != "")
+
+	if applyDefaults && !wiz.p3Initialized {
+		wiz.p3Initialized = true
+		if wiz.bundle != nil && len(wiz.bundle.Engines) > 0 {
+			for i, opt := range wiz.engineOpts {
+				setChecked(wiz.p3EngineChecks[i], opt.OfflinePath != "")
+			}
+			syncPrereqCouplingFromEngines()
+		}
+	}
+	updateSelectionSummary()
+}
+
+func syncPrereqCouplingFromEngines() {
+	needVC := false
+	needLocalDB := false
+	for i, opt := range wiz.engineOpts {
+		if !isChecked(wiz.p3EngineChecks[i]) {
+			continue
+		}
+		if opt.NeedsVCRedist {
+			needVC = true
+		}
+		if opt.NeedsLocalDB {
+			needLocalDB = true
+		}
+	}
+	if needVC && !wiz.prereqStatus.VCRedistX64 {
+		setChecked(wiz.p3ChkVCRedist, true)
+	}
+	if needLocalDB && !wiz.prereqStatus.SqlLocalDB {
+		setChecked(wiz.p3ChkLocalDB, true)
+	}
+}
+
+func applyComponentPreset(preset string) {
+	webSet := map[string]bool{"mariadb": true, "apache": true, "php": true}
+	for i, opt := range wiz.engineOpts {
+		switch preset {
+		case "lite":
+			setChecked(wiz.p3EngineChecks[i], false)
+		case "web":
+			setChecked(wiz.p3EngineChecks[i], webSet[opt.ID])
+		case "all":
+			setChecked(wiz.p3EngineChecks[i], true)
+		case "offline":
+			setChecked(wiz.p3EngineChecks[i], opt.OfflinePath != "")
+		}
+	}
+	if preset == "lite" {
+		if !wiz.prereqStatus.VCRedistX64 {
+			setChecked(wiz.p3ChkVCRedist, false)
+		}
+		if !wiz.prereqStatus.SqlLocalDB {
+			setChecked(wiz.p3ChkLocalDB, false)
+		}
+	} else {
+		syncPrereqCouplingFromEngines()
+	}
+	updateSelectionSummary()
+}
+
+func collectSelectedPrereqsAndEngines() ([]string, []string) {
+	var prereqs []string
+	if !wiz.prereqStatus.WebView2 && isChecked(wiz.p3ChkWebView2) {
+		prereqs = append(prereqs, "webview2")
+	}
+	if !wiz.prereqStatus.VCRedistX64 && isChecked(wiz.p3ChkVCRedist) {
+		prereqs = append(prereqs, "vcredist")
+	}
+	if !wiz.prereqStatus.SqlLocalDB && isChecked(wiz.p3ChkLocalDB) {
+		prereqs = append(prereqs, "localdb")
+	}
+	var engines []string
+	for i, opt := range wiz.engineOpts {
+		if isChecked(wiz.p3EngineChecks[i]) {
+			engines = append(engines, opt.ID)
+		}
+	}
+	return prereqs, engines
+}
+
+func updateSelectionSummary() {
+	prereqs, engines := collectSelectedPrereqsAndEngines()
+	if len(prereqs) == 0 && len(engines) == 0 {
+		setText(wiz.p3SummaryLabel, "Mode: Fast Lite Install (no extra downloads — install engines anytime in Versions)")
+		return
+	}
+	onlineMB := 0
+	offlineCount := 0
+	for _, id := range engines {
+		for _, opt := range wiz.engineOpts {
+			if opt.ID == id {
+				if opt.OfflinePath != "" {
+					offlineCount++
+				} else {
+					onlineMB += opt.DefaultSizeMB
+				}
+				break
+			}
+		}
+	}
+	for _, pr := range prereqs {
+		if wiz.bundle != nil && wiz.bundle.Prereqs[pr] != "" {
+			offlineCount++
+			continue
+		}
+		switch pr {
+		case "webview2":
+			onlineMB += 2
+		case "vcredist":
+			onlineMB += 25
+		case "localdb":
+			onlineMB += 55
+		}
+	}
+	if onlineMB == 0 && offlineCount > 0 {
+		setText(wiz.p3SummaryLabel, fmt.Sprintf("Mode: Offline Install — %d engine(s), %d runtime(s) ready from local bundle (0 MB download)",
+			len(engines), len(prereqs)))
+	} else {
+		setText(wiz.p3SummaryLabel, fmt.Sprintf("Selected: %d engine(s), %d runtime(s) — ~%d MB online download during setup",
+			len(engines), len(prereqs), onlineMB))
 	}
 }
 
@@ -654,18 +959,33 @@ func showWizardPage(page int) {
 	}
 	showCtrl(wiz.p2ChkFixPorts, page == 2 && wiz.repairMode)
 	showCtrl(wiz.p2ChkResetCfg, page == 2 && wiz.repairMode)
+
 	// Page 3 controls
-	for _, h := range []syscall.Handle{wiz.p3Status, wiz.p3Progress, wiz.p3LogBox} {
+	for _, h := range []syscall.Handle{
+		wiz.p3Banner, wiz.p3LblPrereq, wiz.p3BtnRecheck,
+		wiz.p3ChkWebView2, wiz.p3ChkVCRedist, wiz.p3ChkLocalDB,
+		wiz.p3Divider, wiz.p3LblEngines,
+		wiz.p3BtnLite, wiz.p3BtnWeb, wiz.p3BtnAll, wiz.p3SummaryLabel,
+	} {
 		showCtrl(h, page == 3)
 	}
+	for _, h := range wiz.p3EngineChecks {
+		showCtrl(h, page == 3)
+	}
+	showCtrl(wiz.p3BtnOffline, page == 3 && wiz.bundle != nil && len(wiz.bundle.Engines) > 0)
+
 	// Page 4 controls
-	for _, h := range []syscall.Handle{wiz.p4DoneTitle, wiz.p4Summary, wiz.p4ChkLaunch, wiz.p4ChkGuide} {
+	for _, h := range []syscall.Handle{wiz.p4Status, wiz.p4Progress, wiz.p4LogBox} {
 		showCtrl(h, page == 4)
+	}
+	// Page 5 controls
+	for _, h := range []syscall.Handle{wiz.p5DoneTitle, wiz.p5Summary, wiz.p5ChkLaunch, wiz.p5ChkGuide} {
+		showCtrl(h, page == 5)
 	}
 
 	switch page {
 	case 1:
-		setText(wiz.lblSubtitle, "Step 1 of 3 — Welcome & MIT License Agreement")
+		setText(wiz.lblSubtitle, "Step 1 of 4 — Welcome & MIT License Agreement")
 		procEnableWindow.Call(uintptr(wiz.btnBack), 0)
 		setText(wiz.btnNext, "Next >")
 		if isChecked(wiz.p1Accept) {
@@ -680,31 +1000,50 @@ func showWizardPage(page int) {
 			procEnableWindow.Call(uintptr(wiz.btnNext), 1)
 			setText(wiz.btnNext, "Repair All")
 		} else {
-			setText(wiz.lblSubtitle, "Step 2 of 3 — Choose Install Location & Options")
+			setText(wiz.lblSubtitle, "Step 2 of 4 — Choose Install Location & Options")
 			procEnableWindow.Call(uintptr(wiz.btnBack), 1)
 			procEnableWindow.Call(uintptr(wiz.btnNext), 1)
-			setText(wiz.btnNext, "Install")
+			setText(wiz.btnNext, "Next >")
 		}
 	case 3:
+		setText(wiz.lblSubtitle, "Step 3 of 4 — System Requirements & Database Components")
+		procEnableWindow.Call(uintptr(wiz.btnBack), 1)
+		procEnableWindow.Call(uintptr(wiz.btnNext), 1)
+		setText(wiz.btnNext, "Install")
+		refreshRequirementsPage(false)
+	case 4:
 		if wiz.repairMode {
 			setText(wiz.lblSubtitle, "Repairing Darius DB (Lite Version 0.1.6)...")
 			setText(wiz.btnNext, "Repairing...")
 		} else {
-			setText(wiz.lblSubtitle, "Step 3 of 3 — Installing Darius DB (Lite Version 0.1.6)...")
+			setText(wiz.lblSubtitle, "Step 4 of 4 — Installing Darius DB & Selected Components...")
 			setText(wiz.btnNext, "Installing...")
 		}
 		procEnableWindow.Call(uintptr(wiz.btnBack), 0)
 		procEnableWindow.Call(uintptr(wiz.btnNext), 0)
 		procEnableWindow.Call(uintptr(wiz.btnCancel), 0)
-	case 4:
+	case 5:
 		setText(wiz.lblSubtitle, "Setup Completed — Ready to Use")
-		setText(wiz.p4Summary, fmt.Sprintf(
-			"Installed Folder:   %s\r\n"+
-				"Created By:         %s (November 19, 2026)\r\n"+
-				"Developer CLI:      'darius' command ready for Visual Studio & VS Code\r\n"+
-				"Repair / Uninstall: Windows Settings > Apps > Installed Apps",
-			wiz.finalDir, appAuthor,
-		))
+		wiz.mu.Lock()
+		cr := wiz.compResult
+		wiz.mu.Unlock()
+		var sb strings.Builder
+		fmt.Fprintf(&sb, "Installed Folder:   %s\r\n", wiz.finalDir)
+		fmt.Fprintf(&sb, "Created By:         %s (November 19, 2026)\r\n", appAuthor)
+		fmt.Fprintf(&sb, "Developer CLI:      'darius' command ready for Visual Studio & VS Code\r\n")
+		if len(cr.InstalledPrereqs) > 0 {
+			fmt.Fprintf(&sb, "Runtimes Installed: %s\r\n", strings.Join(cr.InstalledPrereqs, ", "))
+		}
+		if len(cr.InstalledEngines) > 0 {
+			fmt.Fprintf(&sb, "Engines Ready:      %s\r\n", strings.Join(cr.InstalledEngines, ", "))
+		} else if !wiz.repairMode {
+			fmt.Fprintf(&sb, "Database Engines:   Lite mode — open Versions (Alt+4) anytime to download engines\r\n")
+		}
+		if len(cr.Warnings) > 0 {
+			fmt.Fprintf(&sb, "Note (%d skipped):   You can retry skipped components anytime in Versions (Alt+4)\r\n", len(cr.Warnings))
+		}
+		fmt.Fprintf(&sb, "Repair / Uninstall: Windows Settings > Apps > Installed Apps")
+		setText(wiz.p5Summary, sb.String())
 		showCtrl(wiz.btnBack, false)
 		showCtrl(wiz.btnCancel, false)
 		procEnableWindow.Call(uintptr(wiz.btnNext), 1)
@@ -713,23 +1052,22 @@ func showWizardPage(page int) {
 }
 
 func appendLogLine(line string) {
-	cur := getText(wiz.p3LogBox)
+	cur := getText(wiz.p4LogBox)
 	if cur != "" {
 		cur += "\r\n"
 	}
 	cur += line
-	setText(wiz.p3LogBox, cur)
+	setText(wiz.p4LogBox, cur)
 	n := len(cur)
-	procSendMessageW.Call(uintptr(wiz.p3LogBox), emSetSel, uintptr(n), uintptr(n))
-	procSendMessageW.Call(uintptr(wiz.p3LogBox), emScrollCaret, 0, 0)
+	procSendMessageW.Call(uintptr(wiz.p4LogBox), emSetSel, uintptr(n), uintptr(n))
+	procSendMessageW.Call(uintptr(wiz.p4LogBox), emScrollCaret, 0, 0)
 }
 
-func startAsyncInstall() {
+func validateInstallDirChoice() (string, bool) {
 	dir := strings.TrimSpace(getText(wiz.p2EditDir))
 	if dir == "" {
 		dir = defaultDir
 	}
-	// Block double-installing if not in repair mode and folder already has DariusDB.exe
 	if !wiz.repairMode && fileExists(filepath.Join(dir, "DariusDB.exe")) {
 		winui.MessageBox(
 			appFullTitle+" Setup — Already Installed",
@@ -739,9 +1077,23 @@ func startAsyncInstall() {
 			),
 			winui.MBOK|winui.MBIconWarning,
 		)
+		return "", false
+	}
+	return dir, true
+}
+
+func startAsyncInstall() {
+	dir, ok := validateInstallDirChoice()
+	if !ok {
 		return
 	}
 	wiz.finalDir = dir
+
+	var prereqs, engines []string
+	if !wiz.repairMode {
+		prereqs, engines = collectSelectedPrereqsAndEngines()
+	}
+
 	opts := installOptions{
 		dir:          dir,
 		desktop:      isChecked(wiz.p2ChkDesk),
@@ -751,9 +1103,12 @@ func startAsyncInstall() {
 		repair:       wiz.repairMode,
 		fixPorts:     isChecked(wiz.p2ChkFixPorts),
 		resetConfigs: isChecked(wiz.p2ChkResetCfg),
+		prereqs:      prereqs,
+		engines:      engines,
+		bundle:       wiz.bundle,
 	}
 
-	showWizardPage(3)
+	showWizardPage(4)
 	wiz.installing = true
 
 	go func() {
@@ -763,11 +1118,19 @@ func startAsyncInstall() {
 			wiz.stepMsg = status
 			wiz.mu.Unlock()
 			procPostMessageW.Call(uintptr(wiz.hwnd), wmInstStep, uintptr(pct), 0)
-			time.Sleep(180 * time.Millisecond)
+			time.Sleep(100 * time.Millisecond)
+		}
+		tick := func(pct int, status string) {
+			wiz.mu.Lock()
+			wiz.tickPct = pct
+			wiz.tickMsg = status
+			wiz.mu.Unlock()
+			procPostMessageW.Call(uintptr(wiz.hwnd), wmInstTick, uintptr(pct), 0)
 		}
 
-		err := performInstall(opts, report)
+		compRes, err := performInstall(context.Background(), opts, report, tick)
 		wiz.mu.Lock()
+		wiz.compResult = compRes
 		if err != nil {
 			wiz.errText = err.Error()
 		}
@@ -789,8 +1152,8 @@ func wizardWndProc(hwnd syscall.Handle, message uint32, wParam, lParam uintptr) 
 
 	case wmCommand:
 		id := int(wParam & 0xFFFF)
-		switch id {
-		case idChkAccept:
+		switch {
+		case id == idChkAccept:
 			if wiz.page == 1 {
 				if isChecked(wiz.p1Accept) {
 					procEnableWindow.Call(uintptr(wiz.btnNext), 1)
@@ -798,7 +1161,7 @@ func wizardWndProc(hwnd syscall.Handle, message uint32, wParam, lParam uintptr) 
 					procEnableWindow.Call(uintptr(wiz.btnNext), 0)
 				}
 			}
-		case idBtnBrowse:
+		case id == idBtnBrowse:
 			picked := winui.BrowseForFolder("Select destination folder for " + appFullTitle)
 			if picked != "" {
 				if !strings.EqualFold(filepath.Base(picked), "DariusDB") {
@@ -806,20 +1169,44 @@ func wizardWndProc(hwnd syscall.Handle, message uint32, wParam, lParam uintptr) 
 				}
 				setText(wiz.p2EditDir, picked)
 			}
-		case idBtnBack:
-			if wiz.page == 2 {
+		case id == idBtnRecheck:
+			refreshRequirementsPage(false)
+		case id == idBtnPresetLite:
+			applyComponentPreset("lite")
+		case id == idBtnPresetWeb:
+			applyComponentPreset("web")
+		case id == idBtnPresetAll:
+			applyComponentPreset("all")
+		case id == idBtnPresetOffline:
+			applyComponentPreset("offline")
+		case id == idChkPrereqWebView2 || id == idChkPrereqVCRedist || id == idChkPrereqLocalDB:
+			updateSelectionSummary()
+		case id >= idChkEngineBase && id < idChkEngineBase+len(wiz.engineOpts):
+			syncPrereqCouplingFromEngines()
+			updateSelectionSummary()
+		case id == idBtnBack:
+			switch wiz.page {
+			case 2:
 				showWizardPage(1)
+			case 3:
+				showWizardPage(2)
 			}
-		case idBtnNext:
+		case id == idBtnNext:
 			switch wiz.page {
 			case 1:
 				showWizardPage(2)
 			case 2:
+				if wiz.repairMode {
+					startAsyncInstall()
+				} else if _, ok := validateInstallDirChoice(); ok {
+					showWizardPage(3)
+				}
+			case 3:
 				startAsyncInstall()
-			case 4:
+			case 5:
 				finishAndExit()
 			}
-		case idBtnCancel:
+		case id == idBtnCancel:
 			if !wiz.installing {
 				procDestroyWindow.Call(uintptr(hwnd))
 			}
@@ -831,9 +1218,22 @@ func wizardWndProc(hwnd syscall.Handle, message uint32, wParam, lParam uintptr) 
 		msgText := wiz.stepMsg
 		pct := wiz.stepPct
 		wiz.mu.Unlock()
-		setText(wiz.p3Status, fmt.Sprintf("%s (%d%%)", msgText, pct))
-		procSendMessageW.Call(uintptr(wiz.p3Progress), pbmSetPos, uintptr(pct), 0)
-		appendLogLine("✓ " + msgText)
+		setText(wiz.p4Status, fmt.Sprintf("%s (%d%%)", msgText, pct))
+		procSendMessageW.Call(uintptr(wiz.p4Progress), pbmSetPos, uintptr(pct), 0)
+		prefix := "✓ "
+		if strings.HasPrefix(msgText, "Warning:") {
+			prefix = "⚠ "
+		}
+		appendLogLine(prefix + msgText)
+		return 0
+
+	case wmInstTick:
+		wiz.mu.Lock()
+		msgText := wiz.tickMsg
+		pct := wiz.tickPct
+		wiz.mu.Unlock()
+		setText(wiz.p4Status, fmt.Sprintf("%s (%d%%)", msgText, pct))
+		procSendMessageW.Call(uintptr(wiz.p4Progress), pbmSetPos, uintptr(pct), 0)
 		return 0
 
 	case wmInstDone:
@@ -846,7 +1246,7 @@ func wizardWndProc(hwnd syscall.Handle, message uint32, wParam, lParam uintptr) 
 			procEnableWindow.Call(uintptr(wiz.btnCancel), 1)
 			return 0
 		}
-		showWizardPage(4)
+		showWizardPage(5)
 		return 0
 
 	case wmClose:
@@ -864,13 +1264,13 @@ func wizardWndProc(hwnd syscall.Handle, message uint32, wParam, lParam uintptr) 
 }
 
 func finishAndExit() {
-	if isChecked(wiz.p4ChkGuide) {
+	if isChecked(wiz.p5ChkGuide) {
 		guide := filepath.Join(wiz.finalDir, "GUIDE.md")
 		if fileExists(guide) {
 			_ = exec.Command("notepad.exe", guide).Start()
 		}
 	}
-	if isChecked(wiz.p4ChkLaunch) {
+	if isChecked(wiz.p5ChkLaunch) {
 		launcher := filepath.Join(wiz.finalDir, "DariusDB-Launcher.exe")
 		if !fileExists(launcher) {
 			launcher = filepath.Join(wiz.finalDir, "DariusDB.exe")
@@ -884,41 +1284,65 @@ func finishAndExit() {
 
 // ---------------------------------------------------------------- Installation Engine
 
-func performInstall(opts installOptions, report func(pct int, msg string)) error {
+func performInstall(ctx context.Context, opts installOptions, report func(pct int, msg string), tick func(pct int, msg string)) (componentInstallResult, error) {
+	var compRes componentInstallResult
+	hasExtras := len(opts.prereqs) > 0 || len(opts.engines) > 0
+
 	step := func(pct int, msg string) {
 		if report != nil {
 			report(pct, msg)
 		}
 	}
-
-	step(8, "Creating destination folder "+opts.dir)
-	if err := os.MkdirAll(opts.dir, 0o755); err != nil {
-		return fmt.Errorf("cannot create folder %s: %w", opts.dir, err)
+	onTick := func(pct int, msg string) {
+		if tick != nil {
+			tick(pct, msg)
+		}
+	}
+	scaleCore := func(p int) int {
+		if !hasExtras {
+			return p
+		}
+		// Compress core extract range (8..76) into (5..44) when components follow.
+		return 5 + (p * 39 / 76)
 	}
 
-	step(16, "Stopping any running Darius DB processes")
+	step(scaleCore(8), "Creating destination folder "+opts.dir)
+	if err := os.MkdirAll(opts.dir, 0o755); err != nil {
+		return compRes, fmt.Errorf("cannot create folder %s: %w", opts.dir, err)
+	}
+
+	step(scaleCore(16), "Stopping any running Darius DB processes")
 	winui.StopDariusProcesses(opts.dir, uint32(os.Getpid()))
 
-	extracted, err := extractEmbeddedZip(opts.dir, step)
+	extractStep := func(p int, msg string) { step(scaleCore(p), msg) }
+	extracted, err := extractEmbeddedZip(opts.dir, extractStep)
 	if err != nil {
-		return err
+		return compRes, err
 	}
 	if !extracted {
-		if err := copyFromLocalBuild(opts.dir, step); err != nil {
-			return err
+		if err := copyFromLocalBuild(opts.dir, extractStep); err != nil {
+			return compRes, err
 		}
 	}
 
-	step(76, "Verifying portable directories (www, bin, data, etc, logs, backups, tmp)")
+	step(scaleCore(76), "Verifying portable directories (www, bin, data, etc, logs, backups, tmp)")
 	for _, sub := range []string{"www", "bin", "data", "etc", "logs", "backups", "tmp"} {
 		if err := os.MkdirAll(filepath.Join(opts.dir, sub), 0o755); err != nil {
-			return err
+			return compRes, err
 		}
+	}
+
+	if hasExtras {
+		compRes = installSelectedComponents(ctx, opts.dir, opts.prereqs, opts.engines, opts.bundle, step, onTick)
 	}
 
 	cliExe := filepath.Join(opts.dir, "darius.exe")
 	if fileExists(cliExe) {
-		step(81, "Running Repair All diagnostics (configs, settings, ports, caches, LocalDB & stale locks)")
+		pct := 81
+		if hasExtras {
+			pct = 92
+		}
+		step(pct, "Running Repair All diagnostics (configs, settings, ports, caches, LocalDB & stale locks)")
 		repairArgs := []string{"repair", "all", "--clean-cache"}
 		if opts.fixPorts {
 			repairArgs = append(repairArgs, "--fix-ports")
@@ -933,25 +1357,41 @@ func performInstall(opts installOptions, report func(pct int, msg string)) error
 	}
 
 	if opts.startMenu || opts.desktop {
-		step(86, "Creating / repairing Start Menu and Desktop shortcuts")
+		pct := 86
+		if hasExtras {
+			pct = 94
+		}
+		step(pct, "Creating / repairing Start Menu and Desktop shortcuts")
 		winui.CreateStandardShortcuts(opts.dir, appShortName, appFullTitle, opts.startMenu, opts.desktop)
 	}
 
-	step(92, "Registering in Windows Installed Apps (Add/Remove Programs)")
+	regPct := 92
+	if hasExtras {
+		regPct = 96
+	}
+	step(regPct, "Registering in Windows Installed Apps (Add/Remove Programs)")
 	winui.RegisterUninstallEntry(opts.dir, appFullTitle, appVersion, appAuthor)
 	configureAutoStart(opts.dir, opts.autoStart)
 
 	if opts.addToPath {
-		step(97, "Adding 'darius' CLI to Windows User PATH (Visual Studio & VS Code)")
+		step(98, "Adding 'darius' CLI & active DB tools to Windows User PATH")
 		_ = winui.EnsureDirsInUserPath(opts.dir)
+		if fileExists(cliExe) && len(compRes.InstalledEngines) > 0 {
+			pathCmd := exec.Command(cliExe, "path", "--add")
+			pathCmd.Dir = opts.dir
+			pathCmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+			_ = pathCmd.Run()
+		}
 	}
 
 	if opts.repair {
 		step(100, "Repair complete!")
+	} else if len(compRes.Warnings) > 0 {
+		step(100, fmt.Sprintf("Installation complete (%d optional component(s) skipped)!", len(compRes.Warnings)))
 	} else {
 		step(100, "Installation complete!")
 	}
-	return nil
+	return compRes, nil
 }
 
 func extractEmbeddedZip(installDir string, step func(int, string)) (bool, error) {

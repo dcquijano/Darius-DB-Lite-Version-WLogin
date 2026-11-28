@@ -47,9 +47,9 @@
 
 1. Download **`DariusDB-Setup-0.1.6.exe`** from [**GitHub Releases**](https://github.com/dcquijano/Darius-DB-Lite-Version-With-Login/releases) (or run local build output `installer\DariusDB-Setup-0.1.6.exe` or `dist\DariusDB-Setup-0.1.6.exe`).
 2. In the **Darius DB (Lite Version 0.1.6) Setup Wizard**:
-   - Accept the MIT License Agreement and click **Next >**.
-   - Keep the recommended destination folder **`C:\DariusDB`** (or click **Browse...** to choose another folder) and select your shortcut/PATH/startup options.
-   - Click **Install**.
+   - **Step 1:** Accept the MIT License Agreement and click **Next >**.
+   - **Step 2:** Keep the recommended destination folder **`C:\DariusDB`** (or click **Browse...** to choose another folder) and select your shortcut/PATH/startup options, then click **Next >**.
+   - **Step 3 (Requirements & Components):** Review the live system check for **WebView2**, **VC++ 2015–2022 (x64)**, and **SQL Server LocalDB**. Tick any database/web engines and missing prerequisites you want pre-installed right away (or click **Lite Only (None)** for a fast install with zero extra downloads), then click **Install**. *(If an `offline-packages\` folder is placed next to `DariusDB-Setup-0.1.6.exe`, Setup installs checked items 100% offline.)*
 3. Setup automatically:
    - Extracts `DariusDB.exe`, `DariusDB-Launcher.exe`, `DariusDB-Repair.exe`, `DariusDB-Uninstall.exe`, `DariusDB-Updater.exe`, `darius.exe`, `LICENSE`, `README.md`, and `GUIDE.md`.
    - Creates `www/`, `backups/`, `bin/`, `data/`, `etc/`, `logs/`, and `tmp/`.
@@ -393,12 +393,22 @@ This creates:
 - `dist\DariusDB-0.1.6-portable-windows-amd64.zip` — portable archive
 - `dist\DariusDB-Setup-0.1.6.exe` (and `installer\DariusDB-Setup-0.1.6.exe`) — standalone single-file native Windows installer `.exe`
 
-### Manual Inno Setup Build
+### Manual Inno Setup Build & Offline All-in-One Bundle
 
-If you already built `build\bin\*.exe` and want to compile just the Inno Setup `.exe` installer:
+If you already built `build\bin\*.exe` and want to compile the Lite Inno Setup `.exe` installer:
 
 ```powershell
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\DariusDB.iss
+```
+
+To package an **Offline All-in-One Bundle** (for air-gapped PCs or school labs with no internet access), use [`installer\build-offline-bundle.ps1`](installer/build-offline-bundle.ps1):
+
+```powershell
+# Preview offline bundle manifest without downloading:
+powershell -ExecutionPolicy Bypass -File installer\build-offline-bundle.ps1 -Preset full -DryRun
+
+# Create portable/USB offline ZIP + Inno Setup single-file offline installer (if ISCC.exe is installed):
+powershell -ExecutionPolicy Bypass -File installer\build-offline-bundle.ps1 -Preset full -BuildInnoSetup
 ```
 
 ### Automated GitHub Releases & In-App Updates

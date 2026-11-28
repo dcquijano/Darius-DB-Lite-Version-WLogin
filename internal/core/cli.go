@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"os"
@@ -327,35 +328,84 @@ func RunCLI(root string, args []string) int {
 		fmt.Println(renderASCIITable([]string{"ENGINE", "VERSION", "NAME", "STATUS"}, rows))
 		return 0
 
+	case "prereqs", "requirements", "check-prereqs":
+		pr := CheckPrerequisites(paths, st.Engine("mysql").Version)
+		badge := func(ok bool) string {
+			if ok {
+				return "INSTALLED"
+			}
+			return "MISSING"
+		}
+		rows := [][]string{
+			{"webview2", "Microsoft Edge WebView2 Runtime", badge(pr.WebView2), "Required for Darius DB GUI"},
+			{"vcredist", "Visual C++ 2015-2022 Redistributable (x64)", badge(pr.VCRedistX64), "Required for MySQL, Apache & PHP"},
+			{"localdb", "SQL Server 2022 Express LocalDB", badge(pr.SqlLocalDB), "Required for local MS SQL Server"},
+		}
+		fmt.Println(renderASCIITable([]string{"ID", "REQUIREMENT", "STATUS", "USED BY"}, rows))
+		return 0
+
+	case "install-prereq", "prereq-install":
+		if len(rest) == 0 {
+			fmt.Fprintln(os.Stderr, "Usage: darius install-prereq <webview2|vcredist|localdb> [--file=<local-installer>]")
+			return 1
+		}
+		kind := strings.ToLower(strings.TrimSpace(rest[0]))
+		localFile := ""
+		for i := 1; i < len(rest); i++ {
+			a := rest[i]
+			low := strings.ToLower(a)
+			switch {
+			case strings.HasPrefix(low, "--file="):
+				localFile = strings.Trim(a[7:], `"`)
+			case (low == "--file" || low == "-f") && i+1 < len(rest):
+				i++
+				localFile = strings.Trim(rest[i], `"`)
+			case !strings.HasPrefix(a, "-") && localFile == "":
+				localFile = strings.Trim(a, `"`)
+			}
+		}
+		err := InstallPrerequisiteSync(context.Background(), paths, kind, localFile, func(p Progress) {
+			if p.Phase == "downloading" && p.Total > 0 {
+				pct := int(float64(p.Received) / float64(p.Total) * 100)
+				fmt.Fprintf(os.Stdout, "\rdownloading  %s: %3d%% (%d / %d MB)   ", p.Version, pct, p.Received/(1024*1024), p.Total/(1024*1024))
+			} else if p.Phase == "installing" {
+				fmt.Printf("\n%s\n", p.Message)
+			} else if p.Phase == "done" {
+				fmt.Println(p.Message)
+			}
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+			return 1
+		}
+		mgr.OnInstalled(kind, kind)
+		return 0
+
 	case "install", "download":
 		if len(rest) == 0 {
-			fmt.Fprintln(os.Stderr, "Usage: darius install <mariadb|mysql|postgresql|mssql|redis> [version]")
+			fmt.Fprintln(os.Stderr, "Usage: darius install <apache|php|mariadb|mysql|postgresql|mssql|redis|mailpit> [version] [--zip=<path>]")
 			return 1
 		}
 		eng := normalizeEngineArg(rest[0])
-		cat := LoadCatalog(paths)
-		entries := cat[eng]
-		if len(entries) == 0 {
-			fmt.Fprintf(os.Stderr, "No catalog entries found for %s\n", eng)
+		if _, err := GetEngine(eng); err != nil {
+			fmt.Fprintln(os.Stderr, "Error:", err)
 			return 1
 		}
-		chosen := entries[0]
-		if len(rest) > 1 {
-			ver := rest[1]
-			found := false
-			for _, e := range entries {
-				if e.Version == ver || eng+"-"+e.Version == ver {
-					chosen = e
-					found = true
-					break
-				}
-			}
-			if !found {
-				fmt.Fprintf(os.Stderr, "Version %q not found in %s catalog.\n", ver, eng)
-				return 1
+		verArg := ""
+		zipArg := ""
+		for i := 1; i < len(rest); i++ {
+			a := rest[i]
+			low := strings.ToLower(a)
+			switch {
+			case strings.HasPrefix(low, "--zip="):
+				zipArg = strings.Trim(a[6:], `"`)
+			case (low == "--zip" || low == "-z") && i+1 < len(rest):
+				i++
+				zipArg = strings.Trim(rest[i], `"`)
+			case !strings.HasPrefix(a, "-") && verArg == "":
+				verArg = strings.TrimSpace(a)
 			}
 		}
-		done := make(chan Progress, 1)
 		dl := NewDownloader(paths, func(p Progress) {
 			switch p.Phase {
 			case "downloading", "extracting":
@@ -366,22 +416,52 @@ func RunCLI(root string, args []string) int {
 				}
 			case "done", "error", "cancelled":
 				fmt.Println()
-				done <- p
 			}
 		}, func(engine, name string) {
 			mgr.OnInstalled(engine, name)
 		})
+		if zipArg != "" {
+			if !fileExists(zipArg) {
+				fmt.Fprintf(os.Stderr, "Error: zip file not found: %s\n", zipArg)
+				return 1
+			}
+			fmt.Printf("Installing %s from local package %s...\n", eng, zipArg)
+			installedName, err := dl.InstallSync(context.Background(), eng, verArg, "", zipArg)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "Error:", err)
+				return 1
+			}
+			fmt.Println("Successfully installed:", installedName)
+			return 0
+		}
+		cat := LoadCatalog(paths)
+		entries := cat[eng]
+		if len(entries) == 0 {
+			fmt.Fprintf(os.Stderr, "No catalog entries found for %s\n", eng)
+			return 1
+		}
+		chosen := entries[0]
+		if verArg != "" {
+			found := false
+			for _, e := range entries {
+				if e.Version == verArg || eng+"-"+e.Version == verArg {
+					chosen = e
+					found = true
+					break
+				}
+			}
+			if !found {
+				fmt.Fprintf(os.Stderr, "Version %q not found in %s catalog.\n", verArg, eng)
+				return 1
+			}
+		}
 		fmt.Printf("Installing %s %s from %s...\n", eng, chosen.Version, chosen.URL)
-		if err := dl.Install(eng, chosen.Version, chosen.URL); err != nil {
+		installedName, err := dl.InstallSync(context.Background(), eng, chosen.Version, chosen.URL, "")
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error:", err)
 			return 1
 		}
-		res := <-done
-		if res.Phase != "done" {
-			fmt.Fprintln(os.Stderr, "Error:", res.Message)
-			return 1
-		}
-		fmt.Println("Successfully installed:", res.Message)
+		fmt.Println("Successfully installed:", installedName)
 		return 0
 
 	case "use", "switch":
@@ -882,7 +962,9 @@ Usage:
   darius backup <engine> <db> <out.bak|.sql>     Back up a database to a .bak or .sql file
   darius sql <engine> "<query>" [-d <database>]  Run SQL / T-SQL / Redis command & print ASCII table
   darius versions [engine]                       List installed & downloadable engine versions
-  darius install <engine> [version]              Download & install a portable engine version
+  darius install <engine> [ver] [--zip=<file>]   Install a portable engine (online or offline .zip)
+  darius prereqs                                 Check WebView2, VC++ x64 & SQL Server LocalDB status
+  darius install-prereq <id> [--file=<path>]     Install a Windows prerequisite (online or offline file)
   darius use <engine> <version>                  Switch active version of an engine
   darius repair [all|<engine>] [--reset-config] [--fix-ports]  Full system repair (folders, configs, locks, ports, caches & PATH)
   darius system-update [--apply] [--token=PAT]   Check GitHub & install Darius DB system updates
