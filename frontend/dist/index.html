@@ -63,11 +63,41 @@
           </div>
         </label>
         <div class="auth-error" id="authError" role="alert" hidden></div>
+        <div class="auth-success" id="authSuccess" role="status" hidden></div>
         <button type="submit" class="btn primary auth-submit" id="btnAuthSubmit">Sign In to Dashboard</button>
       </form>
 
       <div class="auth-hint" id="authDefaultHint">
         Default login: <code>dariusdb</code> / <code>admin</code> · You can change this anytime in Settings.
+      </div>
+
+      <!-- Invisible Login Recovery / Reset Panel (revealed on Login Gate via Ctrl+Alt+Shift+R) -->
+      <div class="auth-reset-box" id="authResetBox" hidden>
+        <div class="auth-reset-head">
+          <span class="auth-reset-title">🔐 Login Recovery</span>
+          <span class="pill warn" id="authResetModePill">Default login</span>
+        </div>
+        <p class="auth-reset-desc" id="authResetDesc">
+          Forgot your username or password? Reset login back to default (<code>dariusdb</code> / <code>admin</code>).
+          Your databases, websites, and configs stay safe.
+        </p>
+        <div class="auth-reset-actions">
+          <button type="button" class="btn xs accent" id="btnAuthFillDefault"
+            title="Auto-fill default login (dariusdb / admin)">Fill Default</button>
+          <button type="button" class="btn xs danger" id="btnAuthResetDefault"
+            title="Reset saved username &amp; password back to dariusdb / admin">Reset to Default</button>
+          <button type="button" class="btn xs ghost" id="btnAuthResetHide" title="Hide recovery panel (Esc)">Hide</button>
+        </div>
+        <div class="auth-reset-confirm" id="authResetConfirm" hidden>
+          <span>Confirm reset login back to <code>dariusdb</code> / <code>admin</code>?</span>
+          <div class="auth-reset-confirm-btns">
+            <button type="button" class="btn xs danger" id="btnAuthResetConfirmYes">Yes, Reset Now</button>
+            <button type="button" class="btn xs ghost" id="btnAuthResetConfirmNo">Cancel</button>
+          </div>
+        </div>
+        <div class="auth-reset-foot">
+          Shortcut: <kbd class="kbd">Ctrl</kbd>+<kbd class="kbd">Alt</kbd>+<kbd class="kbd">Shift</kbd>+<kbd class="kbd">R</kbd> · <kbd class="kbd">Esc</kbd> to hide
+        </div>
       </div>
 
       <div class="auth-foot">
@@ -886,7 +916,12 @@
                 </div>
               </label>
             </div>
-            <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:12px">
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:12px">
+              <span class="muted" style="font-size:11.5px">
+                Forgot password shortcut on Login screen:
+                <kbd class="kbd">Ctrl</kbd>+<kbd class="kbd">Alt</kbd>+<kbd class="kbd">Shift</kbd>+<kbd class="kbd">R</kbd>
+                (reveals hidden Reset to Default)
+              </span>
               <button type="button" class="btn sm primary" id="btnUpdateAuthCreds">Update Credentials</button>
             </div>
           </div>

@@ -979,6 +979,27 @@ func (a *App) UpdateCredentials(currentPassword, newUsername, newPassword string
 	return st, nil
 }
 
+// ResetCredentialsToDefault resets the login username and password back to the
+// built-in defaults (dariusdb / admin) by clearing custom AuthSettings in settings.json.
+// Databases, websites, backups, and engine configs remain untouched, and the app stays
+// locked until the user signs in again.
+func (a *App) ResetCredentialsToDefault() (core.AuthStatus, error) {
+	if err := a.settings.Update(func(s *core.Settings) {
+		s.Auth = nil
+	}); err != nil {
+		return core.AuthStatus{}, err
+	}
+	a.mu.Lock()
+	a.authenticated = false
+	st := a.authStatusLocked()
+	a.mu.Unlock()
+	a.refreshTrayTooltip()
+	if a.ctx != nil {
+		runtime.EventsEmit(a.ctx, "auth-changed", st)
+	}
+	return st, nil
+}
+
 // ---------------------------------------------------------------- Settings
 
 func (a *App) GetSettings() core.Settings {

@@ -6530,12 +6530,45 @@
     if ($("btnAuthTray")) $("btnAuthTray").onclick = () => api().HideToTray();
     if ($("btnAuthQuit")) $("btnAuthQuit").onclick = () => api().QuitApp();
     if ($("btnUpdateAuthCreds")) $("btnUpdateAuthCreds").onclick = () => handleUpdateAuthCreds();
+    if ($("btnAuthFillDefault")) {
+      $("btnAuthFillDefault").onclick = () => {
+        if ($("authUsername")) $("authUsername").value = "dariusdb";
+        if ($("authPassword")) $("authPassword").value = "admin";
+        if ($("authError")) {
+          $("authError").hidden = true;
+          $("authError").textContent = "";
+        }
+        if ($("authSuccess")) {
+          $("authSuccess").textContent = "Filled default credentials (dariusdb / admin). Click Sign In to continue.";
+          $("authSuccess").hidden = false;
+        }
+        hideAuthResetPanel();
+        $("btnAuthSubmit")?.focus();
+      };
+    }
+    if ($("btnAuthResetDefault")) {
+      $("btnAuthResetDefault").onclick = () => {
+        if ($("authResetConfirm")) $("authResetConfirm").hidden = false;
+      };
+    }
+    if ($("btnAuthResetConfirmNo")) {
+      $("btnAuthResetConfirmNo").onclick = () => {
+        if ($("authResetConfirm")) $("authResetConfirm").hidden = true;
+      };
+    }
+    if ($("btnAuthResetConfirmYes")) {
+      $("btnAuthResetConfirmYes").onclick = () => handleResetAuthCredsToDefault();
+    }
+    if ($("btnAuthResetHide")) {
+      $("btnAuthResetHide").onclick = () => hideAuthResetPanel();
+    }
     if ($("formAuthLogin")) {
       $("formAuthLogin").onsubmit = async (e) => {
         e.preventDefault();
         const userEl = $("authUsername");
         const passEl = $("authPassword");
         const errEl = $("authError");
+        const okEl = $("authSuccess");
         const btn = $("btnAuthSubmit");
         const card = $("authCard");
         const username = (userEl?.value || "").trim();
@@ -6543,6 +6576,10 @@
         if (errEl) {
           errEl.hidden = true;
           errEl.textContent = "";
+        }
+        if (okEl) {
+          okEl.hidden = true;
+          okEl.textContent = "";
         }
         if (!username || !password) {
           if (errEl) {
@@ -8648,6 +8685,8 @@ try {
     if (window.DariusShortcutsGuide?.init) {
       window.DariusShortcutsGuide.init({
         isAuthLocked: () => !state.auth?.authenticated,
+        toggleAuthResetPanel,
+        hideAuthResetPanel,
         getTab: () => state.tab,
         switchTab,
         openFolder: (kind) => api().OpenFolder(kind).catch((e) => toast(errMsg(e), "err")),
@@ -8798,6 +8837,86 @@ try {
       badge.textContent = state.auth.isDefault ? "Default credentials" : "Custom credentials";
       badge.className = "pill " + (state.auth.isDefault ? "warn" : "running");
     }
+    syncAuthResetPanelUI();
+  }
+
+  function syncAuthResetPanelUI() {
+    const isDef = !!state.auth?.isDefault;
+    const pill = $("authResetModePill");
+    if (pill) {
+      pill.textContent = isDef ? "Default login active" : "Custom password set";
+      pill.className = "pill " + (isDef ? "warn" : "accent");
+    }
+    const desc = $("authResetDesc");
+    if (desc) {
+      desc.innerHTML = isDef
+        ? `Currently using default login: <code>dariusdb</code> / <code>admin</code>. Click <strong>Fill Default</strong> to enter it, or <strong>Reset to Default</strong> to clear saved auth settings.`
+        : `Forgot your changed username or password? Reset login back to default (<code>dariusdb</code> / <code>admin</code>). Your databases in <code>data/</code>, <code>www/</code>, and configs stay safe.`;
+    }
+    const fillBtn = $("btnAuthFillDefault");
+    if (fillBtn) fillBtn.hidden = !isDef;
+  }
+
+  function hideAuthResetPanel() {
+    const box = $("authResetBox");
+    if (!box || box.hidden) return false;
+    box.hidden = true;
+    if ($("authResetConfirm")) $("authResetConfirm").hidden = true;
+    return true;
+  }
+
+  function toggleAuthResetPanel() {
+    if ($("authGate")?.hidden) return false;
+    const box = $("authResetBox");
+    if (!box) return false;
+    if (!box.hidden) {
+      hideAuthResetPanel();
+      return true;
+    }
+    syncAuthResetPanelUI();
+    if ($("authResetConfirm")) $("authResetConfirm").hidden = true;
+    box.hidden = false;
+    const focusTarget = state.auth?.isDefault ? $("btnAuthFillDefault") : $("btnAuthResetDefault");
+    focusTarget?.focus();
+    return true;
+  }
+
+  async function handleResetAuthCredsToDefault() {
+    const yesBtn = $("btnAuthResetConfirmYes");
+    const errEl = $("authError");
+    const okEl = $("authSuccess");
+    if (yesBtn) {
+      yesBtn.disabled = true;
+      yesBtn.textContent = "Resetting...";
+    }
+    try {
+      const st = await api().ResetCredentialsToDefault();
+      syncAuthUI(st);
+      hideAuthResetPanel();
+      if (errEl) {
+        errEl.hidden = true;
+        errEl.textContent = "";
+      }
+      if ($("authUsername")) $("authUsername").value = st?.username || "dariusdb";
+      if ($("authPassword")) {
+        $("authPassword").value = "";
+        $("authPassword").focus();
+      }
+      if (okEl) {
+        okEl.textContent = "Login reset to default (dariusdb / admin). Enter password 'admin' to sign in.";
+        okEl.hidden = false;
+      }
+    } catch (e) {
+      if (errEl) {
+        errEl.textContent = errMsg(e) || "Failed to reset login credentials";
+        errEl.hidden = false;
+      }
+    } finally {
+      if (yesBtn) {
+        yesBtn.disabled = false;
+        yesBtn.textContent = "Yes, Reset Now";
+      }
+    }
   }
 
   function showAuthGate() {
@@ -8809,10 +8928,16 @@ try {
     if ($("sqlFloatingWindows")) $("sqlFloatingWindows").hidden = true;
     if ($("appShell")) $("appShell").hidden = true;
     if ($("authGate")) $("authGate").hidden = false;
+    hideAuthResetPanel();
     const errEl = $("authError");
     if (errEl) {
       errEl.hidden = true;
       errEl.textContent = "";
+    }
+    const okEl = $("authSuccess");
+    if (okEl) {
+      okEl.hidden = true;
+      okEl.textContent = "";
     }
     const passEl = $("authPassword");
     if (passEl) {

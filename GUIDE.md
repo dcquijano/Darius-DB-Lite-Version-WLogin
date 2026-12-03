@@ -103,7 +103,7 @@ When signed out (or before first sign-in):
 - **System Tray Menu:** displays **`🔒 Locked — Login & password required`** and disables **Start All**, **Stop All**, every individual engine **Start / Stop** action, **Open Built-in Terminal**, **Open Data Folder**, and **Quit Darius DB**. Only **`Sign In to Darius DB (Lite Version 0.1.6)...`** remains enabled.
 - **Backend IPC Protection:** Protected backend operations (`Start`, `Stop`, `Restart`, `StartAll`, `StopAll`, `SetActive`, `Uninstall`, `Install`, `InstallFromZip`, `AddCatalogEntry`, `SaveSettings`, `SetAutoRunConfig`, `SaveConfig`, `OpenConfigExternal`, `ClearLog`, `TerminalExec`, `TerminalSetMode`, `OpenTerminal`, `OpenFolder`, `OpenPath`, `RegisterCLIInPath`, `Repair`, `RepairSystem`, `DeployWebsiteDialog`, `SaveGitHubToken`, and System Update actions) reject unauthenticated calls with `authentication required — please sign in first`.
 
-> **Forgot a custom password?** Stop Darius DB, open `settings.json` inside your Darius DB folder, delete the `"auth": { ... }` object, save, and restart Darius DB — login resets safely to `dariusdb` / `admin` without touching your databases.
+> **Forgot your default or custom password?** Press **`Ctrl + Alt + Shift + R`** on the Login Gate to reveal the hidden **Login Recovery** panel (press **`Esc`** or **`Ctrl + Alt + Shift + R`** again to hide it). You can auto-fill the default login or safely reset custom credentials back to `dariusdb` / `admin` without touching your databases in `data/`, websites in `www/`, or engine configs. *(Alternatively, stop Darius DB, delete the `"auth": { ... }` object from `settings.json`, save, and restart.)*
 
 ---
 
@@ -222,6 +222,7 @@ Press **`F1`**, **`Ctrl + /`**, or **`?`** (outside text inputs) anywhere inside
 | `Ctrl + Shift + H` | **Hide** window to Windows System Tray |
 | `Ctrl + \`` | Jump to **Built-in Terminal** & focus prompt |
 | `F5` | Refresh active view (without reloading app) |
+| `Ctrl + Alt + Shift + R` *(on Login Gate)* | Toggle hidden **Login Recovery / Reset to Default** panel (`Esc` hides) |
 
 ### Database Browser (Database Tab)
 | Shortcut | Action |

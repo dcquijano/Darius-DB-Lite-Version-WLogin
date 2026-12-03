@@ -73,6 +73,7 @@
         { id: "hide-tray", keys: [["Ctrl", "Shift", "H"]], label: "Hide window to Windows System Tray", action: (h) => h.clickBtn("btnSideTray") },
         { id: "jump-term", keys: [["Ctrl", "`"]], label: "Jump to Built-in Terminal & focus prompt", action: (h) => h.focusTerminal() },
         { id: "refresh-view", keys: [["F5"]], label: "Refresh current view (no full reload)", action: (h) => h.refreshCurrentView() },
+        { id: "auth-reset-panel", keys: [["Ctrl", "Alt", "Shift", "R"]], altHint: "on Login Gate", label: "Toggle hidden Login Recovery / Reset to Default panel (forgot default or custom password)", action: null },
       ],
     },
     {
@@ -229,6 +230,7 @@
         "<strong>Change Default Credentials:</strong> Open <strong>Settings</strong> (<kbd class=\"kbd\">Alt</kbd>+<kbd class=\"kbd\">7</kbd>) → <strong>Login Credentials</strong>, enter your current password, choose a new username and/or password (minimum 4 characters), and click <strong>Update Credentials</strong>. Passwords are stored locally in <code>settings.json</code> as salted <strong>PBKDF2-SHA256</strong> hashes.",
         "<strong>Sign Out / Lock Anytime:</strong> Click <strong>🔒 Logout</strong> in the Dashboard header, click <strong>Logout</strong> in the left sidebar footer, or right-click the Windows System Tray icon → <strong>Logout (Lock Darius DB)</strong> to immediately lock the UI and tray.",
         "<strong>Locked-State Restrictions:</strong> While signed out, the Windows System Tray displays <em>Locked — Login &amp; password required</em> and disables <strong>Start All</strong>, <strong>Stop All</strong>, every service start/stop toggle, <strong>Open Built-in Terminal</strong>, <strong>Open Data Folder</strong>, and <strong>Quit</strong>. Only <strong>Sign In to Darius DB...</strong> stays active, and protected backend IPC actions (starting/stopping services, editing settings/configs, running terminal commands, installs, repairs, and system updates) reject unauthenticated calls.",
+        "<strong>Forgot Password Recovery (Hidden Shortcut):</strong> If you forget either the default login or your changed custom password, press <kbd class=\"kbd\">Ctrl</kbd>+<kbd class=\"kbd\">Alt</kbd>+<kbd class=\"kbd\">Shift</kbd>+<kbd class=\"kbd\">R</kbd> on the Login Gate to reveal the invisible <strong>Login Recovery</strong> panel (press <kbd class=\"kbd\">Esc</kbd> to hide it again). From there you can fill the default login or reset credentials back to <code>dariusdb</code> / <code>admin</code> without touching your databases.",
       ],
       tip: "Closing the window hides Darius DB to the System Tray without logging you out; click Logout whenever you step away from a shared PC so tray controls lock immediately.",
       actions: [
@@ -1110,7 +1112,23 @@
     if (!host) return;
     if (e.defaultPrevented) return;
     if (host.isAuthLocked?.()) {
-      if ((e.key || "") === "F5") {
+      const lkKey = e.key || "";
+      const lkCode = e.code || "";
+      const lkLower = lkKey.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && e.altKey && e.shiftKey && (lkLower === "r" || lkCode === "KeyR")) {
+        e.preventDefault();
+        e.stopPropagation();
+        host.toggleAuthResetPanel?.();
+        return;
+      }
+      if (lkKey === "Escape") {
+        if (host.hideAuthResetPanel?.()) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        return;
+      }
+      if (lkKey === "F5") {
         e.preventDefault();
         e.stopPropagation();
       }

@@ -1831,6 +1831,23 @@ func TestAuthCredentialsDefaultHashAndSettingsRoundTrip(t *testing.T) {
 	if VerifyCredentials(reloaded.Auth, "dariusdb", "admin") {
 		t.Fatal("expected old default credentials to be rejected after custom password set")
 	}
+
+	// Resetting Auth to nil must cleanly restore default credentials (dariusdb / admin)
+	if err := st.Update(func(s *Settings) {
+		s.Auth = nil
+	}); err != nil {
+		t.Fatalf("reset auth settings: %v", err)
+	}
+	reset := LoadSettings(dir).Get()
+	if !IsDefaultAuthCredentials(reset.Auth) {
+		t.Fatal("expected reset auth settings to report IsDefaultAuthCredentials=true")
+	}
+	if !VerifyCredentials(reset.Auth, "dariusdb", "admin") {
+		t.Fatal("expected default credentials to verify after reset")
+	}
+	if VerifyCredentials(reset.Auth, "devadmin", "s3cr3tPass!") {
+		t.Fatal("expected previous custom credentials to be rejected after reset")
+	}
 }
 
 func TestMailpitStartUsesDatabaseFlag(t *testing.T) {
