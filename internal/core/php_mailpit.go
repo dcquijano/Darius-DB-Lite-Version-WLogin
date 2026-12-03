@@ -897,6 +897,7 @@ type mailStore struct {
 	mu       sync.Mutex
 	filePath string
 	msgs     []CapturedMail
+	nextSeq  uint64
 }
 
 func loadMailStore(dataDir string) *mailStore {
@@ -931,8 +932,9 @@ func (ms *mailStore) add(from string, to []string, raw string) CapturedMail {
 	defer ms.mu.Unlock()
 
 	now := time.Now()
+	ms.nextSeq++
 	m := CapturedMail{
-		ID:        fmt.Sprintf("msg-%d", now.UnixNano()),
+		ID:        fmt.Sprintf("msg-%d-%d", now.UnixNano(), ms.nextSeq),
 		From:      from,
 		To:        to,
 		Subject:   "(No Subject)",
@@ -973,16 +975,33 @@ func (ms *mailStore) get(id string) (CapturedMail, bool) {
 }
 
 func (ms *mailStore) markRead(id string) {
+	ms.markReadIDs([]string{id})
+}
+
+func (ms *mailStore) markReadIDs(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	want := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			want[id] = true
+		}
+	}
+	if len(want) == 0 {
+		return
+	}
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
+	changed := false
 	for i := range ms.msgs {
-		if ms.msgs[i].ID == id {
-			if !ms.msgs[i].Read {
-				ms.msgs[i].Read = true
-				ms.saveLocked()
-			}
-			return
+		if want[ms.msgs[i].ID] && !ms.msgs[i].Read {
+			ms.msgs[i].Read = true
+			changed = true
 		}
+	}
+	if changed {
+		ms.saveLocked()
 	}
 }
 
@@ -1009,16 +1028,38 @@ func (ms *mailStore) clear() {
 }
 
 func (ms *mailStore) deleteID(id string) {
+	ms.deleteIDs([]string{id})
+}
+
+func (ms *mailStore) deleteIDs(ids []string) int {
+	if len(ids) == 0 {
+		return 0
+	}
+	drop := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if id != "" {
+			drop[id] = true
+		}
+	}
+	if len(drop) == 0 {
+		return 0
+	}
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	kept := make([]CapturedMail, 0, len(ms.msgs))
+	removed := 0
 	for _, m := range ms.msgs {
-		if m.ID != id {
-			kept = append(kept, m)
+		if drop[m.ID] {
+			removed++
+			continue
 		}
+		kept = append(kept, m)
 	}
-	ms.msgs = kept
-	ms.saveLocked()
+	if removed > 0 {
+		ms.msgs = kept
+		ms.saveLocked()
+	}
+	return removed
 }
 
 func sanitizeDownloadFilename(name, fallback string) string {
@@ -1102,12 +1143,15 @@ func RunBuiltInMailpit(args []string) int {
 	})
 	mux.HandleFunc("/api/mark-read", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			ID string `json:"id"`
+			ID  string   `json:"id"`
+			IDs []string `json:"ids"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
+		ids := req.IDs
 		if req.ID != "" {
-			store.markRead(req.ID)
+			ids = append(ids, req.ID)
 		}
+		store.markReadIDs(ids)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))
 	})
@@ -1123,12 +1167,17 @@ func RunBuiltInMailpit(args []string) int {
 	})
 	mux.HandleFunc("/api/delete", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			ID string `json:"id"`
+			ID  string   `json:"id"`
+			IDs []string `json:"ids"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		store.deleteID(req.ID)
+		ids := req.IDs
+		if req.ID != "" {
+			ids = append(ids, req.ID)
+		}
+		deleted := store.deleteIDs(ids)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"ok": true, "deleted": deleted})
 	})
 	mux.HandleFunc("/api/message/", func(w http.ResponseWriter, r *http.Request) {
 		rel := strings.TrimPrefix(r.URL.Path, "/api/message/")
