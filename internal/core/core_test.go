@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1909,6 +1910,263 @@ func TestMSSQLListInstallationsDeduplicatesManagedBin(t *testing.T) {
 	}
 	if countAtManaged != 1 {
 		t.Fatalf("expected 1 installation entry for %s, got %d (%+v)", managedDir, countAtManaged, insts)
+	}
+}
+
+func makeSyntheticRedisRDB(rdbVer int, redisVer string) []byte {
+	hdr := fmt.Sprintf("REDIS%04d", rdbVer)
+	buf := []byte(hdr)
+	if redisVer != "" {
+		buf = append(buf, 0xFA)
+		buf = append(buf, byte(len("redis-ver")))
+		buf = append(buf, []byte("redis-ver")...)
+		buf = append(buf, byte(len(redisVer)))
+		buf = append(buf, []byte(redisVer)...)
+	}
+	buf = append(buf, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0)
+	return buf
+}
+
+func TestRedisVersionedDataDirAndStartArgs(t *testing.T) {
+	root := t.TempDir()
+	p := NewPaths(root)
+	if err := p.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	r := &redis{}
+	inst810 := Installation{Engine: "redis", Name: "redis-8.10.3", Version: "8.10.3", Dir: filepath.Join(p.EngineBin("redis"), "redis-8.10.3")}
+	inst812 := Installation{Engine: "redis", Name: "redis-8.12.0", Version: "8.12.0", Dir: filepath.Join(p.EngineBin("redis"), "redis-8.12.0")}
+	if err := os.MkdirAll(inst810.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inst810.Dir, "redis-server.exe"), []byte("stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := r.DataDir(p, inst810); filepath.Base(got) != "redis-8.10" {
+		t.Fatalf("expected data/redis-8.10, got %s", got)
+	}
+	if got := r.DataDir(p, inst812); filepath.Base(got) != "redis-8.12" {
+		t.Fatalf("expected data/redis-8.12, got %s", got)
+	}
+	if got := r.DataDir(p, Installation{Engine: "redis"}); filepath.Base(got) != "redis" {
+		t.Fatalf("expected fallback data/redis, got %s", got)
+	}
+
+	spec, err := r.Start(p, inst810, EngineSettings{Port: 6388, Password: "secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(spec.Cmd.Args[1:], " ")
+	for _, want := range []string{
+		"etc/redis/redis.conf",
+		"--port 6388",
+		"--dir data/redis-8.10",
+		"--logfile ../../logs/redis.log",
+		"--requirepass secret",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected Redis Start args to contain %q, got %q", want, joined)
+		}
+	}
+}
+
+func TestParseRedisRDBHeaderAndPrepareSelfHeal(t *testing.T) {
+	root := t.TempDir()
+	p := NewPaths(root)
+	if err := p.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	r := &redis{}
+	inst := Installation{Engine: "redis", Name: "redis-8.10.3", Version: "8.10.3", Dir: filepath.Join(p.EngineBin("redis"), "redis-8.10.3")}
+	if err := os.MkdirAll(inst.Dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(inst.Dir, "redis-server.exe"), []byte("stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	legacyDir := filepath.Join(p.Data, "redis")
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyRDB := filepath.Join(legacyDir, "dump.rdb")
+	if err := os.WriteFile(legacyRDB, makeSyntheticRedisRDB(17, "8.12.0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rdbVer, redisVer, okMagic, err := parseRedisRDBHeader(legacyRDB)
+	if err != nil || !okMagic || rdbVer != 17 || redisVer != "8.12.0" {
+		t.Fatalf("unexpected header parse: ver=%d redis=%q magic=%v err=%v", rdbVer, redisVer, okMagic, err)
+	}
+
+	var logs []string
+	logf := func(s string) { logs = append(logs, s) }
+	if err := r.Prepare(context.Background(), p, inst, EngineSettings{Port: 6379}, logf); err != nil {
+		t.Fatalf("Prepare failed: %v", err)
+	}
+	targetDir := r.DataDir(p, inst)
+	targetRDB := filepath.Join(targetDir, "dump.rdb")
+	if fileExists(targetRDB) {
+		t.Fatalf("expected incompatible legacy RDB v17 NOT to be copied to %s", targetRDB)
+	}
+	if !fileExists(legacyRDB) {
+		t.Fatalf("expected legacy %s to remain safely untouched", legacyRDB)
+	}
+
+	if err := os.WriteFile(targetRDB, makeSyntheticRedisRDB(17, "8.12.0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Prepare(context.Background(), p, inst, EngineSettings{Port: 6379}, logf); err != nil {
+		t.Fatalf("Prepare self-heal failed: %v", err)
+	}
+	if fileExists(targetRDB) {
+		t.Fatalf("expected incompatible active %s to be moved aside to .bak", targetRDB)
+	}
+	baks, _ := filepath.Glob(filepath.Join(targetDir, "dump.rdb.v17.*.bak"))
+	if len(baks) != 1 {
+		t.Fatalf("expected 1 v17 backup file, got %v", baks)
+	}
+
+	root2 := t.TempDir()
+	p2 := NewPaths(root2)
+	if err := p2.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(p2.Data, "redis"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	compatBytes := makeSyntheticRedisRDB(9, "6.2.24")
+	if err := os.WriteFile(filepath.Join(p2.Data, "redis", "dump.rdb"), compatBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Prepare(context.Background(), p2, inst, EngineSettings{Port: 6379}, nil); err != nil {
+		t.Fatalf("Prepare migration failed: %v", err)
+	}
+	migrated, err := os.ReadFile(filepath.Join(r.DataDir(p2, inst), "dump.rdb"))
+	if err != nil || string(migrated) != string(compatBytes) {
+		t.Fatalf("expected compatible legacy RDB to migrate cleanly, err=%v", err)
+	}
+}
+
+func TestRedisPingReady(t *testing.T) {
+	serveOne := func(reply string) (int, func()) {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func(conn net.Conn) {
+					defer conn.Close()
+					buf := make([]byte, 64)
+					_, _ = conn.Read(buf)
+					if reply != "" {
+						_, _ = conn.Write([]byte(reply))
+					}
+				}(c)
+			}
+		}()
+		return ln.Addr().(*net.TCPAddr).Port, func() { _ = ln.Close() }
+	}
+
+	pPong, stop1 := serveOne("+PONG\r\n")
+	defer stop1()
+	if !redisPingReady(EngineSettings{Port: pPong}) {
+		t.Fatal("expected redisPingReady=true for +PONG")
+	}
+
+	pNoAuth, stop2 := serveOne("-NOAUTH Authentication required.\r\n")
+	defer stop2()
+	if !redisPingReady(EngineSettings{Port: pNoAuth}) {
+		t.Fatal("expected redisPingReady=true for -NOAUTH")
+	}
+
+	pLoading, stop3 := serveOne("-LOADING Redis is loading the dataset in memory\r\n")
+	defer stop3()
+	if redisPingReady(EngineSettings{Port: pLoading}) {
+		t.Fatal("expected redisPingReady=false while -LOADING")
+	}
+
+	pEOF, stop4 := serveOne("")
+	defer stop4()
+	if redisPingReady(EngineSettings{Port: pEOF}) {
+		t.Fatal("expected redisPingReady=false when server closes connection immediately")
+	}
+}
+
+func TestRedisRealBinarySmoke(t *testing.T) {
+	srcBin := `C:\DariusDB\bin\redis\redis-8.10.3`
+	if !fileExists(filepath.Join(srcBin, "redis-server.exe")) {
+		t.Skip("local redis-8.10.3 binary not present")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	root := t.TempDir()
+	p := NewPaths(root)
+	if err := p.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	dstBin := filepath.Join(p.EngineBin("redis"), "redis-8.10.3")
+	if err := os.MkdirAll(dstBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(srcBin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		if data, rerr := os.ReadFile(filepath.Join(srcBin, e.Name())); rerr == nil {
+			_ = os.WriteFile(filepath.Join(dstBin, e.Name()), data, 0o755)
+		}
+	}
+
+	rdb17 := makeSyntheticRedisRDB(17, "8.12.0")
+	_ = os.MkdirAll(filepath.Join(p.Data, "redis"), 0o755)
+	_ = os.WriteFile(filepath.Join(p.Data, "redis", "dump.rdb"), rdb17, 0o644)
+	_ = os.MkdirAll(filepath.Join(p.Data, "redis-8.10"), 0o755)
+	_ = os.WriteFile(filepath.Join(p.Data, "redis-8.10", "dump.rdb"), rdb17, 0o644)
+
+	st := LoadSettings(root)
+	_ = st.Update(func(s *Settings) {
+		s.Engines["redis"].Version = "redis-8.10.3"
+		s.Engines["redis"].Port = port
+	})
+	m := NewManagerWithOptions(p, st, nil, true)
+	defer func() { _ = m.Stop("redis") }()
+
+	if err := m.Start("redis"); err != nil {
+		t.Fatalf("expected Redis 8.10.3 to self-heal RDB v17 and start cleanly, got: %v", err)
+	}
+	if !m.IsRunning("redis") {
+		t.Fatal("expected Redis to be running")
+	}
+	rc, err := dialRedis(EngineSettings{Port: port}, 0)
+	if err != nil {
+		t.Fatalf("dialRedis failed: %v", err)
+	}
+	res, err := rc.Do("PING")
+	_ = rc.Close()
+	if err != nil || fmt.Sprint(res) != "PONG" {
+		t.Fatalf("expected PONG, got %v (err=%v)", res, err)
+	}
+	logText := m.ReadLog("redis", 16384)
+	if !strings.Contains(logText, "Ready to accept connections") {
+		t.Fatalf("expected logs/redis.log to capture Redis output, got:\n%s", logText)
+	}
+	if err := m.Stop("redis"); err != nil {
+		t.Fatalf("Stop failed: %v", err)
 	}
 }
 
