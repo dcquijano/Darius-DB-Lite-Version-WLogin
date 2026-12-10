@@ -50,7 +50,7 @@
       <form id="formAuthLogin" class="auth-form" autocomplete="off">
         <label class="field">
           <span>Username</span>
-          <input type="text" id="authUsername" class="input" required autocomplete="username" placeholder="dariusdb"
+          <input type="text" id="authUsername" class="input" required autocomplete="username" placeholder="Enter username"
             spellcheck="false" />
         </label>
         <label class="field">
@@ -67,7 +67,7 @@
         <button type="submit" class="btn primary auth-submit" id="btnAuthSubmit">Sign In to Dashboard</button>
       </form>
 
-      <div class="auth-hint" id="authDefaultHint">
+      <div class="auth-hint" id="authDefaultHint" hidden>
         Default login: <code>dariusdb</code> / <code>admin</code> · You can change this anytime in Settings.
       </div>
 
@@ -894,7 +894,7 @@
               </label>
               <label class="field">
                 <span>Username *</span>
-                <input type="text" id="setAuthNewUser" class="input" autocomplete="username" placeholder="dariusdb"
+                <input type="text" id="setAuthNewUser" class="input" autocomplete="username" placeholder="Enter username"
                   spellcheck="false" />
               </label>
               <label class="field">

@@ -8863,6 +8863,9 @@ try {
     }
     const u = state.auth.username || "dariusdb";
     if ($("sideAuthUser")) $("sideAuthUser").textContent = u;
+    if ($("authUsername")) {
+      $("authUsername").placeholder = state.auth.isDefault ? "dariusdb" : "Enter username";
+    }
     if ($("authDefaultHint")) $("authDefaultHint").hidden = !state.auth.isDefault;
     const badge = $("authCredsBadge");
     if (badge) {
@@ -8984,6 +8987,7 @@ try {
     const userEl = $("authUsername");
     if (userEl) {
       userEl.value = "";
+      userEl.placeholder = state.auth?.isDefault ? "dariusdb" : "Enter username";
       setTimeout(() => userEl.focus(), 20);
     }
   }
