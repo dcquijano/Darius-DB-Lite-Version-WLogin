@@ -167,10 +167,10 @@ type comVtbl struct {
 	vtbl *[32]uintptr
 }
 
-func comCall(obj uintptr, slot int, args ...uintptr) uintptr {
-	tbl := (*comVtbl)(unsafe.Pointer(obj)).vtbl
+func comCall(obj *comVtbl, slot int, args ...uintptr) uintptr {
+	tbl := obj.vtbl
 	callArgs := make([]uintptr, 1+len(args))
-	callArgs[0] = obj
+	callArgs[0] = uintptr(unsafe.Pointer(obj))
 	copy(callArgs[1:], args)
 	r1, _, _ := syscall.SyscallN(tbl[slot], callArgs...)
 	return r1
@@ -188,7 +188,7 @@ func CreateShortcut(lnkPath, targetPath, args, workDir, iconPath, desc string) e
 	iidIShellLinkW := windows.GUID{Data1: 0x000214F9, Data2: 0x0000, Data3: 0x0000, Data4: [8]byte{0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
 	iidIPersistFile := windows.GUID{Data1: 0x0000010B, Data2: 0x0000, Data3: 0x0000, Data4: [8]byte{0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
 
-	var sl uintptr
+	var sl *comVtbl
 	hr, _, _ = procCoCreateInstance.Call(
 		uintptr(unsafe.Pointer(&clsidShellLink)),
 		0,
@@ -196,7 +196,7 @@ func CreateShortcut(lnkPath, targetPath, args, workDir, iconPath, desc string) e
 		uintptr(unsafe.Pointer(&iidIShellLinkW)),
 		uintptr(unsafe.Pointer(&sl)),
 	)
-	if hr != 0 || sl == 0 {
+	if hr != 0 || sl == nil {
 		return syscall.Errno(hr)
 	}
 	defer comCall(sl, 2) // Release
@@ -217,9 +217,9 @@ func CreateShortcut(lnkPath, targetPath, args, workDir, iconPath, desc string) e
 		comCall(sl, 17, uintptr(unsafe.Pointer(ip)), 0) // SetIconLocation
 	}
 
-	var pf uintptr
+	var pf *comVtbl
 	hr = comCall(sl, 0, uintptr(unsafe.Pointer(&iidIPersistFile)), uintptr(unsafe.Pointer(&pf))) // QueryInterface
-	if hr != 0 || pf == 0 {
+	if hr != 0 || pf == nil {
 		return syscall.Errno(hr)
 	}
 	defer comCall(pf, 2) // Release
