@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -83,5 +85,64 @@ func TestApacheStartUsesPreConfigDefineFlags(t *testing.T) {
 		if strings.Contains(string(out), "AH00111") || strings.Contains(string(out), "AH00526") {
 			t.Fatalf("unexpected Apache config variable warning/error:\n%s", string(out))
 		}
+	}
+}
+
+func TestIsPathWithinDirBlocksSiblingPrefix(t *testing.T) {
+	base := filepath.Join(t.TempDir(), "site")
+	inside := filepath.Join(base, "index.html")
+	sibling := base + "2"
+	siblingFile := filepath.Join(sibling, "evil.php")
+
+	if !isPathWithinDir(inside, base) {
+		t.Fatalf("expected %q to be within %q", inside, base)
+	}
+	if isPathWithinDir(siblingFile, base) {
+		t.Fatalf("expected sibling-prefix path %q to be rejected for base %q", siblingFile, base)
+	}
+}
+
+func TestHandleDariusWwwAPICORSAndCSRF(t *testing.T) {
+	wwwDir := t.TempDir()
+
+	// Cross-origin request from external site must be blocked.
+	reqEvil := httptest.NewRequest(http.MethodPost, "/__darius_www__/delete", strings.NewReader(`{"name":"demo"}`))
+	reqEvil.Header.Set("Origin", "https://evil.example")
+	recEvil := httptest.NewRecorder()
+	handleDariusWwwAPI(recEvil, reqEvil, wwwDir, 8080)
+	if recEvil.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-origin request, got %d", recEvil.Code)
+	}
+
+	// Mutating local request without CSRF token must be rejected.
+	reqNoCSRF := httptest.NewRequest(http.MethodPost, "/__darius_www__/delete", strings.NewReader(`{"name":"demo"}`))
+	reqNoCSRF.Header.Set("Origin", "http://localhost:8080")
+	recNoCSRF := httptest.NewRecorder()
+	handleDariusWwwAPI(recNoCSRF, reqNoCSRF, wwwDir, 8080)
+	if recNoCSRF.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 without CSRF token, got %d", recNoCSRF.Code)
+	}
+	if got := recNoCSRF.Header().Get("Access-Control-Allow-Private-Network"); got != "" {
+		t.Fatalf("expected no Access-Control-Allow-Private-Network header, got %q", got)
+	}
+	if got := recNoCSRF.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:8080" {
+		t.Fatalf("expected exact allowed Origin echo, got %q", got)
+	}
+
+	// Valid local request with CSRF token must succeed (and remove target site safely).
+	siteDir := filepath.Join(wwwDir, "demo")
+	if err := os.MkdirAll(siteDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	reqOK := httptest.NewRequest(http.MethodPost, "/__darius_www__/delete", strings.NewReader(`{"name":"demo"}`))
+	reqOK.Header.Set("Origin", "http://127.0.0.1:8080")
+	reqOK.Header.Set("X-Darius-CSRF", getWwwCSRFToken())
+	recOK := httptest.NewRecorder()
+	handleDariusWwwAPI(recOK, reqOK, wwwDir, 8080)
+	if recOK.Code != http.StatusOK {
+		t.Fatalf("expected 200 with valid CSRF token, got %d (%s)", recOK.Code, recOK.Body.String())
+	}
+	if dirExists(siteDir) {
+		t.Fatal("expected demo site folder to be deleted")
 	}
 }

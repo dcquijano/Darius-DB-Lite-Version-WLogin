@@ -9021,6 +9021,11 @@ try {
       $("setAuthNewUser")?.focus();
       return;
     }
+    if (newPass && newPass.length < 8) {
+      toast("New password must be at least 8 characters", "err");
+      $("setAuthNewPass")?.focus();
+      return;
+    }
     if (newPass && newPass !== confirmPass) {
       toast("New password and confirmation do not match", "err");
       $("setAuthConfirmPass")?.focus();
@@ -9141,8 +9146,16 @@ try {
     if ($("appShell")) $("appShell").hidden = false;
     if ($("sqlFloatingWindows")) $("sqlFloatingWindows").hidden = false;
 
-    const statuses = (await api().Status().catch(() => [])) || [];
-    state.statuses = statuses;
+    const [statuses, settings] = await Promise.all([
+      api().Status().catch(() => []),
+      api().GetSettings().catch(() => state.settings),
+    ]);
+    state.statuses = statuses || [];
+    if (settings && settings.engines) {
+      state.settings = settings;
+      applyTheme(settings.theme);
+      applyDensity(settings.density);
+    }
     switchTab("dashboard");
     renderDashboard();
     wireBackendEventsOnce();
@@ -9201,13 +9214,15 @@ try {
 
     // Paint theme/density as soon as settings arrive and check authentication state before entering Dashboard.
     const infoPromise = api().Info();
-    const settingsPromise = api().GetSettings().then((settings) => {
-      state.settings = settings;
-      if (settings) {
-        applyTheme(settings.theme);
-        applyDensity(settings.density);
+    const appearancePromise = api().GetAppearance
+      ? api().GetAppearance().catch(() => ({ theme: "system", density: "comfortable" }))
+      : api().GetSettings();
+    const settingsPromise = appearancePromise.then((appearance) => {
+      if (appearance) {
+        applyTheme(appearance.theme);
+        applyDensity(appearance.density);
       }
-      return settings;
+      return appearance;
     });
     const authPromise = api().GetAuthStatus
       ? api().GetAuthStatus().catch(() => ({ authenticated: false, username: "dariusdb", isDefault: true }))

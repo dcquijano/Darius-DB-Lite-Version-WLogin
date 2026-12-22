@@ -73,8 +73,10 @@ try {
     go build -p 1 -tags $tags github.com/wailsapp/wails/v2
 
     if (-not $SkipTests) {
-        Write-Host "==> Running tests..." -ForegroundColor Cyan
-        go test -p 1 -tags $tags -vet=off -count=1 ./internal/core ./internal/tray ./internal/winui ./cmd/installer
+        Write-Host "==> Running go vet & tests..." -ForegroundColor Cyan
+        go vet -tags $tags . ./internal/core ./internal/tray ./internal/winui ./cmd/installer
+        if ($LASTEXITCODE -ne 0) { throw "go vet failed" }
+        go test -p 1 -tags $tags -count=1 . ./internal/core ./internal/tray ./internal/winui ./cmd/installer
         if ($LASTEXITCODE -ne 0) { throw "go test failed" }
     }
 

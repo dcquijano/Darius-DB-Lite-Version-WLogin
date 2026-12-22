@@ -4,12 +4,16 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +21,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -329,22 +334,46 @@ const defaultWwwIndexHTML = `<!DOCTYPE html>
           : "Apache & PHP Web Server (:" + (location.port || "8080") + ") is Running";
       }
 
-      // Smart JSON API caller that supports both Apache (:8080) and PHP (:9000) and automatically falls back if one port returns HTML
+      // Smart JSON API caller that supports both Apache (:8080) and PHP (:9000) and automatically attaches the session CSRF token
+      const csrfCache = new Map();
+      async function getCsrfToken(baseOrigin) {
+        const key = baseOrigin || location.origin;
+        if (csrfCache.has(key)) return csrfCache.get(key);
+        const r = await fetch((baseOrigin || "") + "/__darius_www__/token", { cache: "no-store" });
+        if (!r.ok) throw new Error("Failed to obtain local CSRF token");
+        const data = await r.json();
+        if (!data || !data.token) throw new Error("Invalid CSRF token response");
+        csrfCache.set(key, data.token);
+        return data.token;
+      }
       async function apiFetch(path, opts) {
-        const candidates = [path];
-        if (location.port !== "8080") candidates.push("http://localhost:8080" + path);
-        if (location.port !== "9000") candidates.push("http://localhost:9000" + path);
+        const candidates = [
+          { origin: "", url: path }
+        ];
+        if (location.port !== "8080") candidates.push({ origin: "http://localhost:8080", url: "http://localhost:8080" + path });
+        if (location.port !== "9000") candidates.push({ origin: "http://localhost:9000", url: "http://localhost:9000" + path });
+        const method = ((opts && opts.method) || "GET").toUpperCase();
         let lastErr = null;
-        for (const url of candidates) {
+        for (const cand of candidates) {
           try {
-            const r = await fetch(url, opts);
+            const reqOpts = Object.assign({}, opts);
+            if (method === "POST") {
+              const token = await getCsrfToken(cand.origin);
+              const headers = new Headers((opts && opts.headers) || {});
+              headers.set("X-Darius-CSRF", token);
+              reqOpts.headers = headers;
+            }
+            const r = await fetch(cand.url, reqOpts);
+            if (r.status === 403 && method === "POST") {
+              csrfCache.delete(cand.origin || location.origin);
+            }
             const txt = (await r.text()).trim();
             if (txt.startsWith("{")) {
               const data = JSON.parse(txt);
               if (!r.ok || data.error) throw new Error(data.error || ("HTTP " + r.status));
               return data;
             }
-            lastErr = new Error("Deploy API on " + url + " returned non-JSON response");
+            lastErr = new Error("Deploy API on " + cand.url + " returned non-JSON response");
           } catch (e) {
             lastErr = e;
           }
@@ -908,22 +937,94 @@ func ListWwwSites(wwwDir string) []WwwSiteInfo {
 	return sites
 }
 
-func handleDariusWwwAPI(w http.ResponseWriter, r *http.Request, wwwDir string, port int) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "*")
-	w.Header().Set("Access-Control-Allow-Private-Network", "true")
-	if r.Method == http.MethodOptions {
-		w.WriteHeader(http.StatusNoContent)
-		return
+var (
+	wwwCSRFOnce  sync.Once
+	wwwCSRFToken string
+)
+
+func getWwwCSRFToken() string {
+	wwwCSRFOnce.Do(func() {
+		buf := make([]byte, 32)
+		if _, err := rand.Read(buf); err == nil {
+			wwwCSRFToken = hex.EncodeToString(buf)
+		} else {
+			wwwCSRFToken = strconv.FormatInt(time.Now().UnixNano(), 16)
+		}
+	})
+	return wwwCSRFToken
+}
+
+func isAllowedLocalOrigin(origin string, serverPort int) bool {
+	if origin == "" {
+		return true
 	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "http" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "127.0.0.1" && host != "localhost" {
+		return false
+	}
+	p := u.Port()
+	if p == "" {
+		return false
+	}
+	return p == strconv.Itoa(serverPort) || p == "8080" || p == "9000"
+}
+
+func isPathWithinDir(target, baseDir string) bool {
+	cleanBase := strings.ToLower(filepath.Clean(baseDir))
+	cleanTarget := strings.ToLower(filepath.Clean(target))
+	sep := string(os.PathSeparator)
+	if !strings.HasSuffix(cleanBase, sep) {
+		cleanBase += sep
+	}
+	return strings.HasPrefix(cleanTarget, cleanBase)
+}
+
+func handleDariusWwwAPI(w http.ResponseWriter, r *http.Request, wwwDir string, port int) {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	fetchSite := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+	w.Header().Set("Vary", "Origin")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	writeJSON := func(code int, v interface{}) {
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(v)
 	}
 
+	if fetchSite == "cross-site" || !isAllowedLocalOrigin(origin, port) {
+		writeJSON(http.StatusForbidden, map[string]string{"error": "cross-origin request blocked"})
+		return
+	}
+	if origin != "" {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Darius-CSRF")
+	}
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	requireCSRF := func() bool {
+		got := strings.TrimSpace(r.Header.Get("X-Darius-CSRF"))
+		want := getWwwCSRFToken()
+		if got == "" || len(got) != len(want) || subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
+			writeJSON(http.StatusForbidden, map[string]string{"error": "missing or invalid CSRF token"})
+			return false
+		}
+		return true
+	}
+
 	switch r.URL.Path {
+	case "/__darius_www__/token":
+		if r.Method != http.MethodGet {
+			writeJSON(http.StatusMethodNotAllowed, map[string]string{"error": "GET required"})
+			return
+		}
+		writeJSON(http.StatusOK, map[string]string{"token": getWwwCSRFToken()})
+
 	case "/__darius_www__/sites":
 		writeJSON(http.StatusOK, map[string]interface{}{
 			"wwwDir": wwwDir,
@@ -934,6 +1035,9 @@ func handleDariusWwwAPI(w http.ResponseWriter, r *http.Request, wwwDir string, p
 	case "/__darius_www__/delete":
 		if r.Method != http.MethodPost {
 			writeJSON(http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+			return
+		}
+		if !requireCSRF() {
 			return
 		}
 		var req struct {
@@ -949,6 +1053,10 @@ func handleDariusWwwAPI(w http.ResponseWriter, r *http.Request, wwwDir string, p
 			return
 		}
 		target := filepath.Join(wwwDir, name)
+		if !isPathWithinDir(target, wwwDir) {
+			writeJSON(http.StatusBadRequest, map[string]string{"error": "invalid site path"})
+			return
+		}
 		if err := os.RemoveAll(target); err != nil {
 			writeJSON(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -958,6 +1066,9 @@ func handleDariusWwwAPI(w http.ResponseWriter, r *http.Request, wwwDir string, p
 	case "/__darius_www__/upload":
 		if r.Method != http.MethodPost {
 			writeJSON(http.StatusMethodNotAllowed, map[string]string{"error": "POST required"})
+			return
+		}
+		if !requireCSRF() {
 			return
 		}
 		if err := r.ParseMultipartForm(128 << 20); err != nil {
@@ -1076,7 +1187,7 @@ func handleDariusWwwAPI(w http.ResponseWriter, r *http.Request, wwwDir string, p
 				continue
 			}
 			targetPath := filepath.Join(destSiteDir, cleanRel)
-			if !strings.HasPrefix(strings.ToLower(filepath.Clean(targetPath)), strings.ToLower(filepath.Clean(destSiteDir))) {
+			if !isPathWithinDir(targetPath, destSiteDir) {
 				continue
 			}
 			if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
@@ -1094,10 +1205,10 @@ func handleDariusWwwAPI(w http.ResponseWriter, r *http.Request, wwwDir string, p
 			_, _ = io.Copy(out, src)
 			out.Close()
 			src.Close()
-			_ = os.Chmod(targetPath, 0o777)
+			_ = os.Chmod(targetPath, 0o644)
 			count++
 		}
-		_ = os.Chmod(destSiteDir, 0o777)
+		_ = os.Chmod(destSiteDir, 0o755)
 
 		writeJSON(http.StatusOK, map[string]interface{}{
 			"ok":    true,
@@ -1147,7 +1258,6 @@ func extractZipReaderToSite(zr *zip.Reader, destDir string) (int, error) {
 	if err := os.MkdirAll(destDir, 0o755); err != nil {
 		return 0, err
 	}
-	cleanDest := strings.ToLower(filepath.Clean(destDir))
 	count := 0
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
@@ -1162,7 +1272,7 @@ func extractZipReaderToSite(zr *zip.Reader, destDir string) (int, error) {
 			continue
 		}
 		target := filepath.Join(destDir, cleanRel)
-		if !strings.HasPrefix(strings.ToLower(filepath.Clean(target)), cleanDest) {
+		if !isPathWithinDir(target, destDir) {
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {

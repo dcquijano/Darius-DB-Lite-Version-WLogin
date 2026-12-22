@@ -150,6 +150,20 @@ try {
     }
     $installerUrl = "$repoUrl/releases"
 
+    $setupSha256 = ""
+    $zipSha256   = ""
+    $setupCandidate = Join-Path $RepoRoot "dist\DariusDB-Setup-$Version.exe"
+    if (-not (Test-Path $setupCandidate)) {
+        $setupCandidate = Join-Path $RepoRoot "installer\DariusDB-Setup-$Version.exe"
+    }
+    if (Test-Path $setupCandidate) {
+        try { $setupSha256 = (Get-FileHash -Algorithm SHA256 -Path $setupCandidate).Hash.ToLower() } catch {}
+    }
+    $zipCandidate = Join-Path $RepoRoot "dist\DariusDB-$Version-portable-windows-amd64.zip"
+    if (Test-Path $zipCandidate) {
+        try { $zipSha256 = (Get-FileHash -Algorithm SHA256 -Path $zipCandidate).Hash.ToLower() } catch {}
+    }
+
     $payload = [ordered]@{
         name             = "Darius DB ($channel $Version)"
         version          = $Version
@@ -167,6 +181,8 @@ try {
         announcement     = $announcement
         changelog        = @($changelog)
     }
+    if ($setupSha256) { $payload["setupSha256"] = $setupSha256 }
+    if ($zipSha256)   { $payload["zipSha256"]   = $zipSha256 }
 
     # Format clean 2-space UTF-8 JSON without PowerShell 5.1 \u0026/\u0027/\u003c/\u003e HTML escaping
     function Escape-JsonStr([string]$v) {

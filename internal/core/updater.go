@@ -3,6 +3,8 @@ package core
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,6 +76,8 @@ type SystemUpdateInfo struct {
 	DirectSetupURL   string             `json:"directSetupUrl"`
 	DirectZipURL     string             `json:"directZipUrl"`
 	FallbackSetupURL string             `json:"fallbackSetupUrl"`
+	SetupSHA256      string             `json:"setupSha256,omitempty"`
+	ZipSHA256        string             `json:"zipSha256,omitempty"`
 	RepoURL          string             `json:"repoUrl"`
 	Announcement     string             `json:"announcement"`
 	Changelog        []string           `json:"changelog"`
@@ -292,6 +296,8 @@ func checkSystemUpdateForRepo(currentVersion, tok string, repo repoEndpoints) *S
 		DirectSetupURL   string   `json:"directSetupUrl"`
 		DirectZipURL     string   `json:"directZipUrl"`
 		FallbackSetupURL string   `json:"fallbackSetupUrl"`
+		SetupSHA256      string   `json:"setupSha256"`
+		ZipSHA256        string   `json:"zipSha256"`
 		RepoURL          string   `json:"repoUrl"`
 		Announcement     string   `json:"announcement"`
 		Changelog        []string `json:"changelog"`
@@ -337,6 +343,12 @@ func checkSystemUpdateForRepo(currentVersion, tok string, repo repoEndpoints) *S
 			}
 			if rem.DirectZipURL != "" {
 				info.DirectZipURL = rem.DirectZipURL
+			}
+			if strings.TrimSpace(rem.SetupSHA256) != "" {
+				info.SetupSHA256 = strings.ToLower(strings.TrimSpace(rem.SetupSHA256))
+			}
+			if strings.TrimSpace(rem.ZipSHA256) != "" {
+				info.ZipSHA256 = strings.ToLower(strings.TrimSpace(rem.ZipSHA256))
 			}
 			if rem.FallbackSetupURL != "" {
 				info.FallbackSetupURL = rem.FallbackSetupURL
@@ -658,9 +670,53 @@ func resolveGitHubReleaseDownloadURL(client *http.Client, rawURL, tok string) st
 	return rawURL
 }
 
+// VerifyFileSHA256 computes the SHA-256 digest of filePath and compares it against expectedHex.
+// When expectedHex is empty, it returns nil (allowing legacy manifests without published checksums).
+func VerifyFileSHA256(filePath, expectedHex string) error {
+	want := strings.ToLower(strings.TrimSpace(expectedHex))
+	if want == "" {
+		return nil
+	}
+	f, err := os.Open(filePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	got := hex.EncodeToString(h.Sum(nil))
+	if got != want {
+		return fmt.Errorf("SHA-256 checksum mismatch for %s (expected %s, got %s)", filepath.Base(filePath), want, got)
+	}
+	return nil
+}
+
+// lookupExpectedUpdateSHA256 checks the official remote version.json for a published SHA-256
+// digest matching the downloaded artifact extension (".exe" or ".zip").
+func lookupExpectedUpdateSHA256(ext string, tokens ...string) string {
+	info, err := CheckSystemUpdate(CLIAppVersion, tokens...)
+	if err != nil || info == nil || !info.FetchOK {
+		return ""
+	}
+	if ext == ".zip" {
+		return strings.ToLower(strings.TrimSpace(info.ZipSHA256))
+	}
+	return strings.ToLower(strings.TrimSpace(info.SetupSHA256))
+}
+
 // ApplySystemUpdateFromURL downloads a Darius DB Setup .exe or Portable .zip from downloadURL
-// into %TEMP%\DariusDB-Update\ and launches the in-place system update.
+// into a unique temporary staging folder, verifies its SHA-256 checksum when published in
+// version.json, and launches the in-place system update.
 func ApplySystemUpdateFromURL(p *Paths, downloadURL string, tokens ...string) (string, error) {
+	return ApplySystemUpdateFromURLWithChecksum(p, downloadURL, "", tokens...)
+}
+
+// ApplySystemUpdateFromURLWithChecksum downloads a Darius DB update binary into a unique
+// temporary staging directory, verifies expectedSHA256 (falling back to version.json when empty),
+// and launches the in-place system update.
+func ApplySystemUpdateFromURLWithChecksum(p *Paths, downloadURL, expectedSHA256 string, tokens ...string) (string, error) {
 	downloadURL = strings.TrimSpace(downloadURL)
 	if downloadURL == "" {
 		return "", errors.New("no direct download URL provided — download DariusDB-Setup.exe from GitHub Releases or pick a local file")
@@ -675,15 +731,19 @@ func ApplySystemUpdateFromURL(p *Paths, downloadURL string, tokens ...string) (s
 		candidateTokens = []string{""}
 	}
 
-	stageDir := filepath.Join(os.TempDir(), "DariusDB-Update")
-	if err := os.MkdirAll(stageDir, 0o755); err != nil {
+	stageDir, err := os.MkdirTemp("", "DariusDB-Update-*")
+	if err != nil {
 		return "", err
 	}
+	defer os.RemoveAll(stageDir)
 	ext := ".exe"
 	if strings.Contains(strings.ToLower(downloadURL), ".zip") {
 		ext = ".zip"
 	}
 	dest := filepath.Join(stageDir, "DariusDB-System-Update"+ext)
+	if strings.TrimSpace(expectedSHA256) == "" && isGitHubHost(downloadURL) {
+		expectedSHA256 = lookupExpectedUpdateSHA256(ext, allToks...)
+	}
 
 	client := &http.Client{Timeout: 10 * time.Minute}
 	var lastErr error
@@ -758,6 +818,10 @@ func ApplySystemUpdateFromURL(p *Paths, downloadURL string, tokens ...string) (s
 			_ = os.Remove(dest)
 			return "", fmt.Errorf("downloaded file is too small (%d bytes) — verify the direct download URL", n)
 		}
+		if err := VerifyFileSHA256(dest, expectedSHA256); err != nil {
+			_ = os.Remove(dest)
+			return "", err
+		}
 		return ApplySystemUpdateFromFile(p, dest)
 	}
 	if lastErr != nil {
@@ -801,9 +865,10 @@ func ApplySystemUpdateFromFile(p *Paths, filePath string) (string, error) {
 		return "", err
 	}
 
-	// Stage outside p.Root (%TEMP%\DariusDB-Update) so killing processes inside p.Root never locks or deletes the updater
-	stageDir := filepath.Join(os.TempDir(), "DariusDB-Update")
-	if err := os.MkdirAll(stageDir, 0o755); err != nil {
+	// Stage outside p.Root in a unique %TEMP%\DariusDB-Update-* folder so killing processes
+	// inside p.Root never locks or deletes the updater and pre-created temp paths cannot hijack it.
+	stageDir, err := os.MkdirTemp("", "DariusDB-Update-*")
+	if err != nil {
 		return "", err
 	}
 	stagedPath := filepath.Join(stageDir, "staged-update"+ext)
@@ -859,7 +924,7 @@ $logFile = '%s'
 function Log($m) { Add-Content -LiteralPath $logFile -Value ("[" + (Get-Date -Format 'HH:mm:ss') + "] " + $m) -ErrorAction SilentlyContinue }
 Log "Starting in-place update in %s"
 Start-Sleep -Milliseconds 900
-$rootClean = '%s'.TrimEnd('\').ToLower()
+$rootClean = '%s'.TrimEnd('\').ToLower() + '\'
 for ($i = 0; $i -lt 20; $i++) {
     $procs = Get-Process -ErrorAction SilentlyContinue | Where-Object {
         $_.Path -and $_.Path.ToLower().StartsWith($rootClean)

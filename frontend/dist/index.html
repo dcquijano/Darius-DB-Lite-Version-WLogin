@@ -4,6 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; object-src 'none'; base-uri 'self'; frame-ancestors 'none';" />
   <script>
     // Pre-resolve OS color scheme before first paint (app.js refines it once settings load)
     try {
@@ -901,7 +902,7 @@
                 <span>New Password (optional if only changing username)</span>
                 <div class="pass-wrap">
                   <input type="password" id="setAuthNewPass" class="input" autocomplete="new-password"
-                    placeholder="Min 4 characters" />
+                    placeholder="Min 8 characters" />
                   <button type="button" class="pass-toggle-btn" title="Show password" aria-label="Show password"
                     onclick="const i=this.previousElementSibling;const s=i.type==='password';i.type=s?'text':'password';this.textContent=s?'🙈':'👁️';this.title=s?'Hide password':'Show password';">👁️</button>
                 </div>

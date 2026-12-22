@@ -88,6 +88,7 @@ func LoadSettings(root string) *SettingsStore {
 					dirty = true
 				}
 			}
+			decryptSettingsSecrets(loaded)
 			st.s = loaded
 			if dirty {
 				_ = st.saveLocked()
@@ -155,13 +156,51 @@ func (st *SettingsStore) Replace(s Settings) error {
 	return st.saveLocked()
 }
 
+func encryptSettingsSecrets(s *Settings) {
+	if s == nil {
+		return
+	}
+	s.GitHubToken = protectSecret(s.GitHubToken)
+	for _, es := range s.Engines {
+		if es != nil {
+			es.Password = protectSecret(es.Password)
+		}
+	}
+	for i := range s.CloudConnections {
+		s.CloudConnections[i].Password = protectSecret(s.CloudConnections[i].Password)
+	}
+}
+
+func decryptSettingsSecrets(s *Settings) {
+	if s == nil {
+		return
+	}
+	if plain, err := unprotectSecret(s.GitHubToken); err == nil {
+		s.GitHubToken = plain
+	}
+	for _, es := range s.Engines {
+		if es != nil {
+			if plain, err := unprotectSecret(es.Password); err == nil {
+				es.Password = plain
+			}
+		}
+	}
+	for i := range s.CloudConnections {
+		if plain, err := unprotectSecret(s.CloudConnections[i].Password); err == nil {
+			s.CloudConnections[i].Password = plain
+		}
+	}
+}
+
 func (st *SettingsStore) saveLocked() error {
-	b, err := json.MarshalIndent(st.s, "", "  ")
+	disk := st.s.clone()
+	encryptSettingsSecrets(&disk)
+	b, err := json.MarshalIndent(&disk, "", "  ")
 	if err != nil {
 		return err
 	}
 	tmp := st.path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, st.path)

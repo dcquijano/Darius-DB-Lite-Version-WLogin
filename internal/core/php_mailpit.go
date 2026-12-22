@@ -65,15 +65,65 @@ $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 $wwwDir = $_SERVER['DOCUMENT_ROOT'] ?? __DIR__;
 
 if (strpos($uri, '/__darius_www__/') === 0) {
-    header('Access-Control-Allow-Origin: *');
-    header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
-    header('Access-Control-Allow-Headers: *');
-    header('Access-Control-Allow-Private-Network: true');
+    $origin = trim((string)($_SERVER['HTTP_ORIGIN'] ?? ''));
+    $fetchSite = strtolower(trim((string)($_SERVER['HTTP_SEC_FETCH_SITE'] ?? '')));
+    $serverPort = (int)($_SERVER['SERVER_PORT'] ?? 9000);
+    $isAllowedOrigin = function($orig) use ($serverPort) {
+        if ($orig === '') return true;
+        $u = parse_url($orig);
+        if (!$u || ($u['scheme'] ?? '') !== 'http') return false;
+        $h = strtolower((string)($u['host'] ?? ''));
+        if ($h !== '127.0.0.1' && $h !== 'localhost') return false;
+        $p = (int)($u['port'] ?? 0);
+        return $p === $serverPort || $p === 8080 || $p === 9000;
+    };
+    header('Vary: Origin');
+    header('Content-Type: application/json; charset=utf-8');
+    if ($fetchSite === 'cross-site' || !$isAllowedOrigin($origin)) {
+        http_response_code(403);
+        echo json_encode(['error' => 'cross-origin request blocked']);
+        exit;
+    }
+    if ($origin !== '') {
+        header('Access-Control-Allow-Origin: ' . $origin);
+        header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
+        header('Access-Control-Allow-Headers: Content-Type, X-Darius-CSRF');
+    }
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'OPTIONS') {
         http_response_code(204);
         exit;
     }
-    header('Content-Type: application/json; charset=utf-8');
+
+    $csrfFile = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'dariusdb-www-csrf-' . $serverPort . '.tok';
+    $getCsrfToken = function() use ($csrfFile) {
+        if (is_file($csrfFile)) {
+            $t = trim((string)@file_get_contents($csrfFile));
+            if (strlen($t) >= 32) return $t;
+        }
+        $t = bin2hex(random_bytes(32));
+        @file_put_contents($csrfFile, $t);
+        @chmod($csrfFile, 0600);
+        return $t;
+    };
+    $requireCsrf = function() use ($getCsrfToken) {
+        $got = trim((string)($_SERVER['HTTP_X_DARIUS_CSRF'] ?? ''));
+        $want = $getCsrfToken();
+        if ($got === '' || !hash_equals($want, $got)) {
+            http_response_code(403);
+            echo json_encode(['error' => 'missing or invalid CSRF token']);
+            exit;
+        }
+    };
+
+    if ($uri === '/__darius_www__/token') {
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
+            http_response_code(405);
+            echo json_encode(['error' => 'GET required']);
+            exit;
+        }
+        echo json_encode(['token' => $getCsrfToken()]);
+        exit;
+    }
 
     $sanitizeSlug = function($s) {
         $s = trim((string)$s);
@@ -132,6 +182,12 @@ if (strpos($uri, '/__darius_www__/') === 0) {
     }
 
     if ($uri === '/__darius_www__/delete') {
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+            http_response_code(405);
+            echo json_encode(['error' => 'POST required']);
+            exit;
+        }
+        $requireCsrf();
         $raw = file_get_contents('php://input');
         $req = json_decode($raw, true) ?: [];
         $name = basename(trim((string)($req['name'] ?? '')));
@@ -163,6 +219,12 @@ if (strpos($uri, '/__darius_www__/') === 0) {
     }
 
     if ($uri === '/__darius_www__/upload') {
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+            http_response_code(405);
+            echo json_encode(['error' => 'POST required']);
+            exit;
+        }
+        $requireCsrf();
         $siteName = $sanitizeSlug($_POST['siteName'] ?? '');
         $f = $_FILES['files'] ?? null;
         if (!$f) {
@@ -180,19 +242,34 @@ if (strpos($uri, '/__darius_www__/') === 0) {
             }
             if ($siteName === '') $siteName = 'site-' . date('His');
             $destDir = $wwwDir . DIRECTORY_SEPARATOR . $siteName;
-            if (!is_dir($destDir)) @mkdir($destDir, 0777, true);
+            if (!is_dir($destDir)) @mkdir($destDir, 0755, true);
             $count = 0;
             if (class_exists('ZipArchive')) {
                 $za = new ZipArchive();
                 if ($za->open($tmps[0]) === true) {
-                    $za->extractTo($destDir);
-                    $count = $za->numFiles;
+                    $realDest = strtolower(rtrim(realpath($destDir) ?: $destDir, '\\/')) . DIRECTORY_SEPARATOR;
+                    for ($zi = 0; $zi < $za->numFiles; $zi++) {
+                        $entryName = str_replace('\\', '/', (string)$za->getNameIndex($zi));
+                        if ($entryName === '' || substr($entryName, -1) === '/') continue;
+                        if (strpos($entryName, '../') !== false || strpos($entryName, '/..') !== false || $entryName === '..' || preg_match('#^([a-zA-Z]:)?/#', $entryName)) continue;
+                        $outFile = $destDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $entryName);
+                        $outDir = dirname($outFile);
+                        if (!is_dir($outDir)) @mkdir($outDir, 0755, true);
+                        $realOutDir = strtolower(rtrim(realpath($outDir) ?: $outDir, '\\/')) . DIRECTORY_SEPARATOR;
+                        if (strpos($realOutDir, $realDest) !== 0) continue;
+                        $stream = $za->getStream($za->getNameIndex($zi));
+                        if ($stream) {
+                            @file_put_contents($outFile, stream_get_contents($stream));
+                            fclose($stream);
+                            $count++;
+                        }
+                    }
                     $za->close();
                 }
             } else {
-                $cmd = 'powershell -NoProfile -Command "Expand-Archive -LiteralPath ' . escapeshellarg($tmps[0]) . ' -DestinationPath ' . escapeshellarg($destDir) . ' -Force"';
-                @exec($cmd);
-                $count = 1;
+                http_response_code(400);
+                echo json_encode(['error' => 'PHP ZipArchive extension is required to extract .zip uploads safely']);
+                exit;
             }
             echo json_encode(['ok' => true, 'site' => $siteName, 'url' => '/' . $siteName . '/', 'count' => $count]);
             exit;
@@ -213,7 +290,8 @@ if (strpos($uri, '/__darius_www__/') === 0) {
         }
 
         $destSiteDir = $wwwDir . DIRECTORY_SEPARATOR . $siteName;
-        if (!is_dir($destSiteDir)) @mkdir($destSiteDir, 0777, true);
+        if (!is_dir($destSiteDir)) @mkdir($destSiteDir, 0755, true);
+        $realDestSite = strtolower(rtrim(realpath($destSiteDir) ?: $destSiteDir, '\\/')) . DIRECTORY_SEPARATOR;
 
         $count = 0;
         for ($i = 0; $i < count($names); $i++) {
@@ -227,9 +305,11 @@ if (strpos($uri, '/__darius_www__/') === 0) {
             }
             $targetPath = $destSiteDir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $rel);
             $parentDir = dirname($targetPath);
-            if (!is_dir($parentDir)) @mkdir($parentDir, 0777, true);
+            if (!is_dir($parentDir)) @mkdir($parentDir, 0755, true);
+            $realParent = strtolower(rtrim(realpath($parentDir) ?: $parentDir, '\\/')) . DIRECTORY_SEPARATOR;
+            if (strpos($realParent, $realDestSite) !== 0) continue;
             if (@move_uploaded_file($tmp, $targetPath) || @copy($tmp, $targetPath)) {
-                @chmod($targetPath, 0777);
+                @chmod($targetPath, 0644);
                 $count++;
             }
         }

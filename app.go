@@ -62,12 +62,14 @@ type App struct {
 	sched    *core.Scheduler
 	tr       *tray.Tray
 
-	mu            sync.Mutex
-	quitting      bool
-	forceShow     bool
-	justUpdated   bool
-	skipAdopt     bool
-	authenticated bool
+	mu               sync.Mutex
+	quitting         bool
+	forceShow        bool
+	justUpdated      bool
+	skipAdopt        bool
+	authenticated    bool
+	failedLogins     int
+	loginLockedUntil time.Time
 
 	syncMu     sync.Mutex
 	syncCancel context.CancelFunc
@@ -514,6 +516,9 @@ func (a *App) configPathFor(engine string) (string, error) {
 }
 
 func (a *App) ReadConfig(engine string) (*ConfigFileResult, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	path, err := a.configPathFor(engine)
 	if err != nil {
 		return nil, err
@@ -571,7 +576,12 @@ func (a *App) OpenConfigExternal(engine string) error {
 	return core.OpenInNotepad(path)
 }
 
-func (a *App) ReadLog(engine string) string { return a.mgr.ReadLog(engine, 64*1024) }
+func (a *App) ReadLog(engine string) string {
+	if !a.isAuthenticated() {
+		return ""
+	}
+	return a.mgr.ReadLog(engine, 64*1024)
+}
 func (a *App) ClearLog(engine string) error {
 	if err := a.requireAuth(); err != nil {
 		return err
@@ -581,8 +591,18 @@ func (a *App) ClearLog(engine string) error {
 
 // ---------------------------------------------------------------- Built-in Terminal
 
-func (a *App) TerminalState() core.TerminalState { return a.term.State() }
-func (a *App) TerminalBanner() string            { return a.term.Banner() }
+func (a *App) TerminalState() core.TerminalState {
+	if !a.isAuthenticated() {
+		return core.TerminalState{}
+	}
+	return a.term.State()
+}
+func (a *App) TerminalBanner() string {
+	if !a.isAuthenticated() {
+		return ""
+	}
+	return a.term.Banner()
+}
 func (a *App) TerminalSetMode(mode string) (*core.TerminalExecResult, error) {
 	if err := a.requireAuth(); err != nil {
 		return nil, err
@@ -729,6 +749,9 @@ func (a *App) resolveTargetStrict(engine string) (string, core.EngineSettings, *
 }
 
 func (a *App) ConnectionString(engine, dbName string) string {
+	if !a.isAuthenticated() {
+		return ""
+	}
 	realEng, es, cloud := a.resolveTarget(engine)
 	if cloud != nil {
 		if uri, err := core.IDESnippet(realEng, es, fallback(dbName, cloud.Database)); err == nil && uri != "" {
@@ -789,6 +812,9 @@ func (a *App) rawCloudURI(realEng string, es core.EngineSettings, dbName string)
 }
 
 func (a *App) ConnectionStringDirect(realEng string, es core.EngineSettings, dbName string) string {
+	if !a.isAuthenticated() {
+		return ""
+	}
 	host := fallback(strings.TrimSpace(es.Host), "127.0.0.1")
 	switch realEng {
 	case "mariadb", "mysql":
@@ -834,6 +860,9 @@ func (a *App) ConnectionStringDirect(realEng string, es core.EngineSettings, dbN
 }
 
 func (a *App) IDESnippet(engine, dbName string) (string, error) {
+	if err := a.requireAuth(); err != nil {
+		return "", err
+	}
 	realEng, es, cloud := a.resolveTarget(engine)
 	if cloud != nil && dbName == "" {
 		dbName = cloud.Database
@@ -892,16 +921,51 @@ func (a *App) GetAuthStatus() core.AuthStatus {
 	return a.authStatusLocked()
 }
 
+const (
+	loginMaxFailuresBeforeLock = 5
+	loginBaseLockDuration      = 15 * time.Second
+	loginMaxLockDuration       = 5 * time.Minute
+	minCustomPasswordLen       = 8
+)
+
 func (a *App) Login(username, password string) (core.AuthStatus, error) {
+	a.mu.Lock()
+	if now := time.Now(); now.Before(a.loginLockedUntil) {
+		wait := int(time.Until(a.loginLockedUntil).Seconds()) + 1
+		a.mu.Unlock()
+		return core.AuthStatus{}, fmt.Errorf("too many failed sign-in attempts — try again in %ds", wait)
+	}
+	a.mu.Unlock()
+
 	u := strings.TrimSpace(username)
 	if u == "" || password == "" {
 		return core.AuthStatus{}, errors.New("username and password are required")
 	}
 	cur := a.settings.Get()
 	if !core.VerifyCredentials(cur.Auth, u, password) {
+		a.mu.Lock()
+		a.failedLogins++
+		fails := a.failedLogins
+		if fails >= loginMaxFailuresBeforeLock {
+			shift := fails - loginMaxFailuresBeforeLock
+			if shift > 5 {
+				shift = 5
+			}
+			lockDur := loginBaseLockDuration * time.Duration(1<<shift)
+			if lockDur > loginMaxLockDuration {
+				lockDur = loginMaxLockDuration
+			}
+			a.loginLockedUntil = time.Now().Add(lockDur)
+		}
+		a.mu.Unlock()
+		if fails >= loginMaxFailuresBeforeLock {
+			return core.AuthStatus{}, errors.New("invalid username or password — account temporarily locked due to repeated failures")
+		}
 		return core.AuthStatus{}, errors.New("invalid username or password")
 	}
 	a.mu.Lock()
+	a.failedLogins = 0
+	a.loginLockedUntil = time.Time{}
 	a.authenticated = true
 	st := a.authStatusLocked()
 	a.mu.Unlock()
@@ -948,8 +1012,8 @@ func (a *App) UpdateCredentials(currentPassword, newUsername, newPassword string
 	}
 	var hash string
 	if newPassword != "" {
-		if len(newPassword) < 4 {
-			return core.AuthStatus{}, errors.New("new password must be at least 4 characters")
+		if len(newPassword) < minCustomPasswordLen {
+			return core.AuthStatus{}, fmt.Errorf("new password must be at least %d characters", minCustomPasswordLen)
 		}
 		var err error
 		hash, err = core.HashAuthPassword(newPassword)
@@ -982,8 +1046,28 @@ func (a *App) UpdateCredentials(currentPassword, newUsername, newPassword string
 // ResetCredentialsToDefault resets the login username and password back to the
 // built-in defaults (dariusdb / admin) by clearing custom AuthSettings in settings.json.
 // Databases, websites, backups, and engine configs remain untouched, and the app stays
-// locked until the user signs in again.
+// locked until the user signs in again. When unauthenticated, an interactive native OS
+// confirmation dialog is required so WebView scripts cannot silently reset credentials.
 func (a *App) ResetCredentialsToDefault() (core.AuthStatus, error) {
+	if !a.isAuthenticated() {
+		if a.ctx == nil {
+			return core.AuthStatus{}, errors.New("authentication required — interactive confirmation unavailable")
+		}
+		choice, err := runtime.MessageDialog(a.ctx, runtime.MessageDialogOptions{
+			Type:          runtime.QuestionDialog,
+			Title:         "Confirm Login Reset — Darius DB",
+			Message:       "Reset Darius DB login credentials back to default (dariusdb / admin)?\n\nYour databases, websites, backups, and configs will remain untouched.",
+			Buttons:       []string{"Yes", "No"},
+			DefaultButton: "No",
+			CancelButton:  "No",
+		})
+		if err != nil {
+			return core.AuthStatus{}, fmt.Errorf("confirmation dialog failed: %w", err)
+		}
+		if !strings.EqualFold(strings.TrimSpace(choice), "Yes") && !strings.EqualFold(strings.TrimSpace(choice), "Ok") {
+			return core.AuthStatus{}, errors.New("login reset cancelled")
+		}
+	}
 	if err := a.settings.Update(func(s *core.Settings) {
 		s.Auth = nil
 	}); err != nil {
@@ -991,6 +1075,8 @@ func (a *App) ResetCredentialsToDefault() (core.AuthStatus, error) {
 	}
 	a.mu.Lock()
 	a.authenticated = false
+	a.failedLogins = 0
+	a.loginLockedUntil = time.Time{}
 	st := a.authStatusLocked()
 	a.mu.Unlock()
 	a.refreshTrayTooltip()
@@ -1002,11 +1088,41 @@ func (a *App) ResetCredentialsToDefault() (core.AuthStatus, error) {
 
 // ---------------------------------------------------------------- Settings
 
+type AppearanceSettings struct {
+	Theme   string `json:"theme"`
+	Density string `json:"density"`
+}
+
+// GetAppearance returns only non-sensitive UI theme/density preferences so the
+// Login Gate can paint accurately before sign-in without exposing settings or secrets.
+func (a *App) GetAppearance() AppearanceSettings {
+	s := a.settings.Get()
+	density := s.Density
+	if density != "compact" {
+		density = "comfortable"
+	}
+	return AppearanceSettings{
+		Theme:   fallback(s.Theme, "system"),
+		Density: density,
+	}
+}
+
+func redactSettingsForWebView(s core.Settings) core.Settings {
+	// Never expose password hashes or the saved GitHub PAT to the frontend WebView.
+	s.Auth = nil
+	s.GitHubToken = ""
+	return s
+}
+
 func (a *App) GetSettings() core.Settings {
 	s := a.settings.Get()
-	// Never expose password hashes to the frontend WebView.
-	s.Auth = nil
-	return s
+	if !a.isAuthenticated() {
+		return core.Settings{
+			Theme:   s.Theme,
+			Density: s.Density,
+		}
+	}
+	return redactSettingsForWebView(s)
 }
 
 func (a *App) SaveSettings(s core.Settings) error {
@@ -1026,6 +1142,9 @@ func (a *App) SaveSettings(s core.Settings) error {
 		}
 	}
 	s.Auth = prev.Auth
+	if strings.TrimSpace(s.GitHubToken) == "" {
+		s.GitHubToken = prev.GitHubToken
+	}
 	if s.CloudConnections == nil {
 		s.CloudConnections = prev.CloudConnections
 	}
@@ -1067,12 +1186,15 @@ func (a *App) SetAutoRunConfig(autoStartServices bool, enabledEngines map[string
 		return core.Settings{}, err
 	}
 	a.emitStatus()
-	return a.settings.Get(), nil
+	return redactSettingsForWebView(a.settings.Get()), nil
 }
 
 // ---------------------------------------------------------------- Database Browser (Local & Cloud)
 
 func (a *App) ListDatabases(engine string) ([]string, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	realEng, es, _, err := a.resolveTargetStrict(engine)
 	if err != nil {
 		return nil, err
@@ -1081,6 +1203,9 @@ func (a *App) ListDatabases(engine string) ([]string, error) {
 }
 
 func (a *App) ListTables(engine, dbName string) ([]core.TableInfo, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	realEng, es, _, err := a.resolveTargetStrict(engine)
 	if err != nil {
 		return nil, err
@@ -1089,6 +1214,9 @@ func (a *App) ListTables(engine, dbName string) ([]core.TableInfo, error) {
 }
 
 func (a *App) RunQuery(engine, dbName, query string) (*core.QueryResult, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	realEng, es, _, err := a.resolveTargetStrict(engine)
 	if err != nil {
 		return nil, err
@@ -1097,6 +1225,9 @@ func (a *App) RunQuery(engine, dbName, query string) (*core.QueryResult, error) 
 }
 
 func (a *App) RunQueryAll(engine, dbName, query string) (*core.QueryResult, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	realEng, es, _, err := a.resolveTargetStrict(engine)
 	if err != nil {
 		return nil, err
@@ -1105,6 +1236,9 @@ func (a *App) RunQueryAll(engine, dbName, query string) (*core.QueryResult, erro
 }
 
 func (a *App) DescribeTable(engine, dbName, tableName string) ([]core.ColumnInfo, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	realEng, es, _, err := a.resolveTargetStrict(engine)
 	if err != nil {
 		return nil, err
@@ -1113,6 +1247,9 @@ func (a *App) DescribeTable(engine, dbName, tableName string) ([]core.ColumnInfo
 }
 
 func (a *App) GetTableDetails(engine, dbName, tableName string) (*core.TableDetails, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	realEng, es, _, err := a.resolveTargetStrict(engine)
 	if err != nil {
 		return nil, err
@@ -1121,6 +1258,9 @@ func (a *App) GetTableDetails(engine, dbName, tableName string) (*core.TableDeta
 }
 
 func (a *App) GetDatabaseDiagram(engine, dbName string) (*core.DatabaseDiagramData, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	realEng, es, _, err := a.resolveTargetStrict(engine)
 	if err != nil {
 		return nil, err
@@ -1129,6 +1269,9 @@ func (a *App) GetDatabaseDiagram(engine, dbName string) (*core.DatabaseDiagramDa
 }
 
 func (a *App) InsertRow(engine, dbName, tableName string, values map[string]core.RowValue) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	realEng, es, _, err := a.resolveTargetStrict(engine)
 	if err != nil {
 		return err
@@ -1137,6 +1280,9 @@ func (a *App) InsertRow(engine, dbName, tableName string, values map[string]core
 }
 
 func (a *App) UpdateRow(engine, dbName, tableName string, keys, updates map[string]core.RowValue, hasPK bool) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	realEng, es, _, err := a.resolveTargetStrict(engine)
 	if err != nil {
 		return err
@@ -1145,6 +1291,9 @@ func (a *App) UpdateRow(engine, dbName, tableName string, keys, updates map[stri
 }
 
 func (a *App) DeleteRow(engine, dbName, tableName string, keys map[string]core.RowValue, hasPK bool) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	realEng, es, _, err := a.resolveTargetStrict(engine)
 	if err != nil {
 		return err
@@ -1153,6 +1302,9 @@ func (a *App) DeleteRow(engine, dbName, tableName string, keys map[string]core.R
 }
 
 func (a *App) CreateTable(engine, dbName, tableName string, cols []core.CreateTableColumn) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	realEng, es, _, err := a.resolveTargetStrict(engine)
 	if err != nil {
 		return err
@@ -1161,6 +1313,9 @@ func (a *App) CreateTable(engine, dbName, tableName string, cols []core.CreateTa
 }
 
 func (a *App) DropTable(engine, dbName, tableName string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	realEng, es, _, err := a.resolveTargetStrict(engine)
 	if err != nil {
 		return err
@@ -1169,6 +1324,9 @@ func (a *App) DropTable(engine, dbName, tableName string) error {
 }
 
 func (a *App) CreateDatabase(engine, name, user, password string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	realEng, es, _, err := a.resolveTargetStrict(engine)
 	if err != nil {
 		return err
@@ -1177,6 +1335,9 @@ func (a *App) CreateDatabase(engine, name, user, password string) error {
 }
 
 func (a *App) DropDatabase(engine, name string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	realEng, es, _, err := a.resolveTargetStrict(engine)
 	if err != nil {
 		return err
@@ -1190,6 +1351,9 @@ type RestoreFileChoice struct {
 }
 
 func (a *App) PickRestoreFile(engine string) (*RestoreFileChoice, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	if a.ctx == nil {
 		return nil, errors.New("window not ready")
 	}
@@ -1222,6 +1386,9 @@ type ImportResult struct {
 }
 
 func (a *App) RestoreDatabase(engine, filePath, targetDB string) (string, error) {
+	if err := a.requireAuth(); err != nil {
+		return "", err
+	}
 	realEng, es, _, err := a.resolveTargetStrict(engine)
 	if err != nil {
 		return "", err
@@ -1230,6 +1397,9 @@ func (a *App) RestoreDatabase(engine, filePath, targetDB string) (string, error)
 }
 
 func (a *App) ImportDatabaseFile(engine, filePath, targetDB, targetTable string) (*ImportResult, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	realEng, es, _, err := a.resolveTargetStrict(engine)
 	if err != nil {
 		return nil, err
@@ -1265,6 +1435,9 @@ func (a *App) BackupDatabaseDialog(engine, dbName, format string) (string, error
 }
 
 func (a *App) ExportDatabaseDialog(engine, dbName string, tables []string, format string, includeSchema, includeData bool) (string, error) {
+	if err := a.requireAuth(); err != nil {
+		return "", err
+	}
 	if a.ctx == nil {
 		return "", errors.New("window not ready")
 	}
@@ -1343,6 +1516,9 @@ func (a *App) ExportDatabaseDialog(engine, dbName string, tables []string, forma
 // SaveDiagramFileDialog prompts the user with a native Save As dialog for an ER database diagram
 // (PNG, JPEG, WebP, SVG, HTML, or Mermaid) and writes the decoded payload to disk.
 func (a *App) SaveDiagramFileDialog(defaultFilename, format, contentBase64 string) (string, error) {
+	if err := a.requireAuth(); err != nil {
+		return "", err
+	}
 	if a.ctx == nil {
 		return "", errors.New("app context not ready")
 	}
@@ -1388,6 +1564,9 @@ func (a *App) SaveDiagramFileDialog(defaultFilename, format, contentBase64 strin
 // ---------------------------------------------------------------- Cloud Database Profiles & Sync
 
 func (a *App) CloudProfiles() []core.CloudConnection {
+	if !a.isAuthenticated() {
+		return []core.CloudConnection{}
+	}
 	list := a.settings.Get().CloudConnections
 	if list == nil {
 		return []core.CloudConnection{}
@@ -1396,6 +1575,9 @@ func (a *App) CloudProfiles() []core.CloudConnection {
 }
 
 func (a *App) SaveCloudProfile(conn core.CloudConnection) ([]core.CloudConnection, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	nc := conn.Normalized()
 	if nc.Host == "" {
 		return nil, errors.New("host / server address is required")
@@ -1421,6 +1603,9 @@ func (a *App) SaveCloudProfile(conn core.CloudConnection) ([]core.CloudConnectio
 }
 
 func (a *App) DeleteCloudProfile(id string) ([]core.CloudConnection, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	err := a.settings.Update(func(s *core.Settings) {
 		kept := make([]core.CloudConnection, 0, len(s.CloudConnections))
 		for _, cur := range s.CloudConnections {
@@ -1437,10 +1622,16 @@ func (a *App) DeleteCloudProfile(id string) ([]core.CloudConnection, error) {
 }
 
 func (a *App) ParseCloudURI(rawURI string) (*core.CloudConnection, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	return core.ParseCloudURI(rawURI)
 }
 
 func (a *App) TestCloudProfile(conn core.CloudConnection) (*core.CloudTestResult, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	res, err := core.TestCloudConnectionWithProgress(conn, func(p core.CloudSyncProgress) {
 		if a.ctx != nil {
 			runtime.EventsEmit(a.ctx, "cloud-test-progress", p)
@@ -1460,6 +1651,9 @@ func (a *App) TestCloudProfile(conn core.CloudConnection) (*core.CloudTestResult
 }
 
 func (a *App) CancelCloudSync() bool {
+	if !a.isAuthenticated() {
+		return false
+	}
 	a.syncMu.Lock()
 	cancel := a.syncCancel
 	active := a.syncActive
@@ -1471,6 +1665,9 @@ func (a *App) CancelCloudSync() bool {
 }
 
 func (a *App) CloudSyncDatabase(srcTarget, srcDB, dstTarget, dstDB string) (string, error) {
+	if err := a.requireAuth(); err != nil {
+		return "", err
+	}
 	baseCtx := a.ctx
 	if baseCtx == nil {
 		baseCtx = context.Background()
@@ -1568,6 +1765,9 @@ func (a *App) CloudSyncDatabase(srcTarget, srcDB, dstTarget, dstDB string) (stri
 // ---------------------------------------------------------------- Daily Auto-Sync & 2:00 AM Auto-Backup (1-Week Purge)
 
 func (a *App) Schedules() []core.BackupSyncSchedule {
+	if !a.isAuthenticated() {
+		return []core.BackupSyncSchedule{}
+	}
 	list := a.settings.Get().Schedules
 	if list == nil {
 		return []core.BackupSyncSchedule{}
@@ -1580,6 +1780,9 @@ func (a *App) Schedules() []core.BackupSyncSchedule {
 }
 
 func (a *App) SaveSchedule(sched core.BackupSyncSchedule) ([]core.BackupSyncSchedule, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	ns := sched.Normalized()
 	if !ns.AutoSync && !ns.AutoBackup {
 		return nil, errors.New("enable at least Auto-Sync or Auto-Backup")
@@ -1621,6 +1824,9 @@ func (a *App) SaveSchedule(sched core.BackupSyncSchedule) ([]core.BackupSyncSche
 }
 
 func (a *App) DeleteSchedule(id string) ([]core.BackupSyncSchedule, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	err := a.settings.Update(func(s *core.Settings) {
 		out := s.Schedules[:0]
 		for _, cur := range s.Schedules {
@@ -1638,6 +1844,9 @@ func (a *App) DeleteSchedule(id string) ([]core.BackupSyncSchedule, error) {
 
 // ClearScheduleStatus clears LastSync or LastBackup display status fields for a schedule.
 func (a *App) ClearScheduleStatus(id, mode string) ([]core.BackupSyncSchedule, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(id) == "" {
 		return nil, errors.New("schedule id is required")
 	}
@@ -1665,6 +1874,9 @@ func (a *App) ClearScheduleStatus(id, mode string) ([]core.BackupSyncSchedule, e
 }
 
 func (a *App) RunScheduleNow(id, mode string) (string, error) {
+	if err := a.requireAuth(); err != nil {
+		return "", err
+	}
 	if a.sched == nil {
 		return "", errors.New("scheduler not initialized")
 	}
@@ -1672,20 +1884,23 @@ func (a *App) RunScheduleNow(id, mode string) (string, error) {
 }
 
 func (a *App) CancelScheduleRun(id string) bool {
-	if a.sched == nil {
+	if !a.isAuthenticated() || a.sched == nil {
 		return false
 	}
 	return a.sched.CancelScheduleRun(id)
 }
 
 func (a *App) CancelScheduleRunMode(id, mode string) bool {
-	if a.sched == nil {
+	if !a.isAuthenticated() || a.sched == nil {
 		return false
 	}
 	return a.sched.CancelScheduleRunMode(id, mode)
 }
 
 func (a *App) ScheduleSnapshots(id string) ([]core.BackupSnapshotInfo, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	for _, s := range a.Schedules() {
 		if s.ID == id {
 			return core.ListSnapshots(a.paths, s, time.Now())
@@ -1695,6 +1910,9 @@ func (a *App) ScheduleSnapshots(id string) ([]core.BackupSnapshotInfo, error) {
 }
 
 func (a *App) PurgeScheduleSnapshots(id string) (int, error) {
+	if err := a.requireAuth(); err != nil {
+		return 0, err
+	}
 	total := 0
 	for _, s := range a.Schedules() {
 		if id == "" || s.ID == id {
@@ -1713,6 +1931,9 @@ func (a *App) OpenScheduleFolder(id string) error {
 }
 
 func (a *App) OpenScheduleTargetFolder(id, mode string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	mode = strings.ToLower(strings.TrimSpace(mode))
 	for _, s := range a.Schedules() {
 		if s.ID == id {
@@ -1731,6 +1952,9 @@ func (a *App) OpenScheduleTargetFolder(id, mode string) error {
 }
 
 func (a *App) BrowseFolderDialog(title, defaultDir string) (string, error) {
+	if err := a.requireAuth(); err != nil {
+		return "", err
+	}
 	if a.ctx == nil {
 		return "", errors.New("window not ready")
 	}
@@ -1748,6 +1972,9 @@ func (a *App) BrowseFolderDialog(title, defaultDir string) (string, error) {
 }
 
 func (a *App) WindowsTaskStatus() map[string]interface{} {
+	if !a.isAuthenticated() {
+		return map[string]interface{}{"registered": false, "detail": "locked"}
+	}
 	reg, detail := core.IsWindowsScheduleTaskRegistered()
 	return map[string]interface{}{
 		"registered": reg,
@@ -1756,18 +1983,30 @@ func (a *App) WindowsTaskStatus() map[string]interface{} {
 }
 
 func (a *App) SetWindowsTask(timeHHMM string, enable bool) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	return core.RegisterWindowsScheduleTask(a.paths, timeHHMM, enable)
 }
 
 func (a *App) SyncLogs(scheduleID string, limit int) ([]core.SyncLogEntry, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	return core.ReadSyncLogs(a.paths, scheduleID, limit)
 }
 
 func (a *App) ClearSyncLogs() error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	return core.ClearSyncLogs(a.paths)
 }
 
 func (a *App) OpenSyncLogFile() error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	_ = os.MkdirAll(a.paths.Logs, 0o755)
 	logPath := filepath.Join(a.paths.Logs, "scheduler.log")
 	if _, err := os.Stat(logPath); os.IsNotExist(err) {
@@ -1777,47 +2016,77 @@ func (a *App) OpenSyncLogFile() error {
 }
 
 func (a *App) CloudRedisDatabases(target string) ([]core.RedisDB, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	_, es, _ := a.resolveTarget(target)
 	return core.RedisDatabases(es)
 }
 
 func (a *App) CloudRedisScan(target string, db int, pattern, cursor string) (*core.RedisScanResult, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	_, es, _ := a.resolveTarget(target)
 	return core.RedisScan(es, db, pattern, cursor)
 }
 
 func (a *App) CloudRedisGet(target string, db int, key string) (*core.RedisValue, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	_, es, _ := a.resolveTarget(target)
 	return core.RedisGet(es, db, key)
 }
 
 func (a *App) CloudRedisCommand(target string, db int, line string) (string, error) {
+	if err := a.requireAuth(); err != nil {
+		return "", err
+	}
 	_, es, _ := a.resolveTarget(target)
 	return core.RedisCommand(es, db, line)
 }
 
 func (a *App) CloudRedisDelete(target string, db int, key string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	_, es, _ := a.resolveTarget(target)
 	return core.RedisDelete(es, db, key)
 }
 
 func (a *App) RedisDatabases() ([]core.RedisDB, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	return core.RedisDatabases(a.settings.Engine("redis"))
 }
 
 func (a *App) RedisScan(db int, pattern, cursor string) (*core.RedisScanResult, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	return core.RedisScan(a.settings.Engine("redis"), db, pattern, cursor)
 }
 
 func (a *App) RedisGet(db int, key string) (*core.RedisValue, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	return core.RedisGet(a.settings.Engine("redis"), db, key)
 }
 
 func (a *App) RedisCommand(db int, line string) (string, error) {
+	if err := a.requireAuth(); err != nil {
+		return "", err
+	}
 	return core.RedisCommand(a.settings.Engine("redis"), db, line)
 }
 
 func (a *App) RedisDelete(db int, key string) error {
+	if err := a.requireAuth(); err != nil {
+		return err
+	}
 	return core.RedisDelete(a.settings.Engine("redis"), db, key)
 }
 
@@ -1866,10 +2135,16 @@ func (a *App) DeployWebsiteDialog() (string, error) {
 // ---------------------------------------------------------------- System Version Updater
 
 func (a *App) CheckSystemUpdate() (*core.SystemUpdateInfo, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	return core.CheckSystemUpdate(AppVersion, a.settings.Get().GitHubToken)
 }
 
 func (a *App) SyncFromGitHub() (*core.SystemUpdateInfo, error) {
+	if err := a.requireAuth(); err != nil {
+		return nil, err
+	}
 	return core.SyncFromGitHub(a.paths, AppVersion, a.settings.Get().GitHubToken)
 }
 
@@ -1883,6 +2158,9 @@ func (a *App) SaveGitHubToken(token string) error {
 }
 
 func (a *App) HasGitHubToken() bool {
+	if !a.isAuthenticated() {
+		return false
+	}
 	return strings.TrimSpace(a.settings.Get().GitHubToken) != ""
 }
 

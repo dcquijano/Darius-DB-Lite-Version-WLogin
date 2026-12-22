@@ -1,0 +1,35 @@
+name: CI Checks
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check frontend JS syntax
+        run: node --check frontend/dist/app.js
+
+      - name: Run go vet
+        run: go vet -tags "desktop,production" . ./internal/core ./internal/tray ./internal/winui ./cmd/installer
+
+      - name: Run Go unit tests
+        run: go test -p 1 -tags "desktop,production" -count=1 . ./internal/core ./internal/tray ./internal/winui ./cmd/installer

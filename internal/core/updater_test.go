@@ -1,8 +1,12 @@
 package core
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -47,12 +51,46 @@ func TestSettingsGitHubTokenRoundTrip(t *testing.T) {
 	st := LoadSettings(dir)
 	if err := st.Update(func(s *Settings) {
 		s.GitHubToken = "github_pat_test_12345"
+		s.Engines["mysql"].Password = "mysql_secret_pw"
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		raw, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "github_pat_test_12345") || strings.Contains(string(raw), "mysql_secret_pw") {
+			t.Fatal("expected secrets in settings.json to be encrypted with DPAPI on Windows")
+		}
 	}
 	reloaded := LoadSettings(dir)
 	if got := reloaded.Get().GitHubToken; got != "github_pat_test_12345" {
 		t.Fatalf("expected saved token, got %q", got)
+	}
+	if got := reloaded.Engine("mysql").Password; got != "mysql_secret_pw" {
+		t.Fatalf("expected saved mysql password, got %q", got)
+	}
+}
+
+func TestVerifyFileSHA256(t *testing.T) {
+	dir := t.TempDir()
+	payload := []byte("darius-db-release-payload")
+	path := filepath.Join(dir, "update.exe")
+	if err := os.WriteFile(path, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(payload)
+	hexSum := hex.EncodeToString(sum[:])
+
+	if err := VerifyFileSHA256(path, ""); err != nil {
+		t.Fatalf("expected empty checksum to pass, got %v", err)
+	}
+	if err := VerifyFileSHA256(path, hexSum); err != nil {
+		t.Fatalf("expected matching checksum to pass, got %v", err)
+	}
+	if err := VerifyFileSHA256(path, strings.Repeat("0", 64)); err == nil {
+		t.Fatal("expected mismatching checksum to fail")
 	}
 }
 
